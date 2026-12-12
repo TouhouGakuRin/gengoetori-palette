@@ -2,523 +2,1470 @@
 <!-- 幻歌鸟调色盘 · Gengoetori Palette
      © 2026 TouhouGakurin / 幻歌鸟与风声之乐 · MIT License
      https://github.com/TouhouGakurin/gengoetori-palette -->
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN" data-theme="dark" data-accent="cobalt">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="author" content="TouhouGakurin">
-<meta name="description" content="幻歌鸟调色盘 Gengoetori Palette —— 融合 Scale Color 与 Scale Chord 学习的音阶色彩实验室：60 个音阶 × 12 个主音，和弦、四部和声、进行台、调式地图、导出与打印。">
-<meta name="keywords" content="音阶,调式,和弦,四部和声,视唱练耳,作曲,Scale Color,Scale Chord,Gengoetori Palette">
-<meta name="theme-color" content="#14181e">
+<meta name="description" content="幻歌鸟调色盘 Gengoetori Palette —— 融合 Scale Color、Scale Chord 与 PianoTeq 桌面演奏台的音阶色彩工作室：60 个音阶 × 12 个主音，和弦、四部和声、进行台、调式星图、练耳与 MusicXML/MIDI 导出。">
+<meta name="keywords" content="音阶,调式,和弦,四部和声,视唱练耳,作曲,钢琴演奏台,MusicXML,Scale Color,Scale Chord,Gengoetori Palette">
+<meta name="theme-color" content="#161719">
 <link rel="icon" type="image/png" sizes="64x64" href="assets/icon-mark-64.png">
 <link rel="apple-touch-icon" href="assets/icon-128.png">
 <title>幻歌鸟调色盘 · Gengoetori Palette</title>
 <style>
-#map .node .hit{fill:transparent;stroke:none;pointer-events:all}
-#map .node .hit:hover{cursor:pointer}
-#map{cursor:grab;touch-action:none;user-select:none}
-#map.dragging{cursor:grabbing}
 @font-face{
   font-family:"Bravura";
   src:url("fonts/Bravura.otf") format("opentype");
   font-weight:400; font-style:normal; font-display:block;
 }
-:root{
-  --bg:#0f1117; --panel:#171a22; --panel2:#1d2129; --line:#2a2f3a;
-  --txt:#e9ecf2; --dim:#8b93a5; --dim2:#5f6779;
-  --accent:#6fc3ff; --accent-soft:rgba(111,195,255,.14); --accent-line:rgba(111,195,255,.45);
-  --warm:#ffb86b; --good:#7ee0a8; --bad:#ff8f7a;
-  --stylec:#9fd0ff; --styleline:#3d6d94; --moodc:#ffd28a; --moodline:#7a5f2e;
-  --shadow:0 6px 24px rgba(0,0,0,.35);
-  --radius:12px;
+
+/* ==========================================================================
+   1. 四套工作室级材质主题 + 四组矿物颜料主色 + PianoTeq 硬件材质 Token
+      (零 AI 紫/靛蓝 · 90%+ 中性底板 · WCAG AA >= 4.5:1)
+   ========================================================================== */
+:root,
+html[data-theme="dark"]{
+  color-scheme:dark;
+  /* 墨岩 Graphite（默认） */
+  --bg:#161719;
+  --panel:#1e2023;
+  --panel2:#25282c;
+  --raised:#2f3338;
+  --well:#111214;
+  --line:#31353b;
+  --line-strong:#444952;
+  --txt:#e7e4de;
+  --dim:#a39e95;
+  --dim2:#7d7870;
+  --press-shadow:rgba(0,0,0,.34);
+
+  /* 默认矿物主色：钴蓝 Cobalt */
+  --accent:#5ca8e6;
+  --accent-soft:rgba(92,168,230,.15);
+  --accent-line:rgba(92,168,230,.45);
+  --on-accent:#0c151e;
+
+  /* 乐理与和声功能色（小和弦用青石钢蓝，严禁靛紫） */
+  --warm:#e6a95c;
+  --good:#6bc497;
+  --bad:#e06c5f;
+  --warn:#df9b4b;
+  --ch-maj:#e2b866;
+  --ch-maj-line:rgba(226,184,102,.45);
+  --ch-dom:#df8859;
+  --ch-dom-line:rgba(223,136,89,.48);
+  --ch-min:#6db3c8;
+  --ch-min-line:rgba(109,179,200,.45);
+  --ch-dim:#c98a7b;
+  --ch-dim-line:rgba(201,138,123,.45);
+  --satb-arc:#e56458;
+  --stylec:#8cc4df;
+  --styleline:#3a647a;
+  --moodc:#e6c07b;
+  --moodline:#735c31;
+
+  /* 初学者功能色映射 */
+  --fn-tonic:var(--good);
+  --fn-sub:var(--ch-maj);
+  --fn-dom:var(--ch-dom);
+  --fn-bor:var(--ch-min);
+
+  /* PianoTeq 硬件材质 Token */
+  --ptq-chassis:#151719;
+  --ptq-bezel:#1d2023;
+  --ptq-well:#0b0c0e;
+  --ptq-line:#2c3035;
+  --ptq-felt-hi:#8f2431;
+  --ptq-felt:#6e1722;
+  --ptq-felt-lo:#36080e;
+  --ptq-wk-top:#fbf8f1;
+  --ptq-wk-btm:#ece5d6;
+  --ptq-wk-lip:#cfc5b2;
+  --ptq-wk-press:#dfeaf2;
+  --ptq-bk-top:#32363b;
+  --ptq-bk-mid:#1c1e21;
+  --ptq-bk-lip:#0b0c0e;
+  --ptq-bk-press:#223444;
+  --ptq-vel-soft:#5ca8e6;
+  --ptq-vel-med:#6bc497;
+  --ptq-vel-hard:#e07256;
+
+  /* chlora-ui 材料动效与几何尺寸 */
+  --motion-material:180ms;
+  --motion-material-easing:ease;
+  --motion-drawer:500ms;
+  --motion-theme:320ms;
+  --motion-curve:cubic-bezier(.4,0,.2,1);
+  --ctl-h:28px;
+  --radius:10px;
+  --shadow:0 8px 28px rgba(0,0,0,.38);
 }
+
+/* 青石台面 Slate */
+html[data-theme="slate"]{
+  color-scheme:dark;
+  --bg:#14191f;
+  --panel:#1b222b;
+  --panel2:#222b36;
+  --raised:#2b3644;
+  --well:#0f1318;
+  --line:#2d3846;
+  --line-strong:#3f4f63;
+  --txt:#e1e8ef;
+  --dim:#97a6b5;
+  --dim2:#718191;
+  --press-shadow:rgba(0,0,0,.36);
+}
+
+/* 炭黑监听室 Carbon */
+html[data-theme="carbon"]{
+  color-scheme:dark;
+  --bg:#111314;
+  --panel:#181b1c;
+  --panel2:#1f2425;
+  --raised:#282e30;
+  --well:#0c0e0f;
+  --line:#2a3032;
+  --line-strong:#3b4447;
+  --txt:#dfe7e4;
+  --dim:#94a29d;
+  --dim2:#6e7c77;
+  --press-shadow:rgba(0,0,0,.40);
+}
+
+/* 暖纸乐谱 Light */
 html[data-theme="light"]{
-  --bg:#f4f6f9; --panel:#ffffff; --panel2:#f7f9fc; --line:#e0e5ee;
-  --txt:#161a22; --dim:#5f6777; --dim2:#98a0b0;
-  --accent:#1f7fd0; --accent-soft:rgba(31,127,208,.10); --accent-line:rgba(31,127,208,.40);
-  --warm:#c46d13; --good:#1d8a52; --bad:#c0392b;
-  --stylec:#1a6ea8; --styleline:#a9cce8; --moodc:#8a5a12; --moodline:#e0c49b;
-  --shadow:0 6px 22px rgba(20,30,50,.10);
+  color-scheme:light;
+  --bg:#f8f4ec;
+  --panel:#fffdf9;
+  --panel2:#f1ebe0;
+  --raised:#e7dfd1;
+  --well:#ebe3d5;
+  --line:#dcd3c4;
+  --line-strong:#c4b8a5;
+  --txt:#28221d;
+  --dim:#66594e;
+  --dim2:#857668;
+  --press-shadow:rgba(40,34,29,.14);
+
+  --accent:#1d5fa3;
+  --accent-soft:rgba(29,95,163,.10);
+  --accent-line:rgba(29,95,163,.38);
+  --on-accent:#fffdf9;
+
+  --warm:#b55d12;
+  --good:#1e754a;
+  --bad:#b83227;
+  --warn:#9e5308;
+  --ch-maj:#8c5808;
+  --ch-maj-line:rgba(140,88,8,.42);
+  --ch-dom:#a34314;
+  --ch-dom-line:rgba(163,67,20,.45);
+  --ch-min:#1f647a;
+  --ch-min-line:rgba(31,100,122,.42);
+  --ch-dim:#8a3b32;
+  --ch-dim-line:rgba(138,59,50,.42);
+  --satb-arc:#c22d22;
+  --stylec:#1c5f80;
+  --styleline:#a4c5d8;
+  --moodc:#875a12;
+  --moodline:#dcc298;
+  --shadow:0 8px 24px rgba(40,34,29,.12);
 }
-/* UI 主色（设置面板里选）：只覆盖 --accent 与它的淡底，其余色不动 */
-html[data-accent="violet"]{--accent:#b18cff;--accent-soft:rgba(177,140,255,.15);--accent-line:rgba(177,140,255,.45)}
-html[data-accent="mint"]{--accent:#4fdcae;--accent-soft:rgba(79,220,174,.14);--accent-line:rgba(79,220,174,.42)}
-html[data-accent="amber"]{--accent:#ffc45e;--accent-soft:rgba(255,196,94,.14);--accent-line:rgba(255,196,94,.42)}
-html[data-accent="rose"]{--accent:#ff9db8;--accent-soft:rgba(255,157,184,.14);--accent-line:rgba(255,157,184,.42)}
-html[data-theme="light"][data-accent="violet"]{--accent:#6842c4;--accent-soft:rgba(104,66,196,.10);--accent-line:rgba(104,66,196,.38)}
-html[data-theme="light"][data-accent="mint"]{--accent:#0d7a56;--accent-soft:rgba(13,122,86,.10);--accent-line:rgba(13,122,86,.38)}
-html[data-theme="light"][data-accent="amber"]{--accent:#96600a;--accent-soft:rgba(150,96,10,.10);--accent-line:rgba(150,96,10,.38)}
-html[data-theme="light"][data-accent="rose"]{--accent:#b02b5c;--accent-soft:rgba(176,43,92,.10);--accent-line:rgba(176,43,92,.38)}
+
+/* 四组矿物颜料主色（暗色三主题） */
+html[data-accent="cobalt"]{
+  --accent:#5ca8e6;--accent-soft:rgba(92,168,230,.15);--accent-line:rgba(92,168,230,.45);--on-accent:#0c151e;
+}
+html[data-accent="vermilion"]{
+  --accent:#e07256;--accent-soft:rgba(224,114,86,.15);--accent-line:rgba(224,114,86,.45);--on-accent:#1a0d0a;
+}
+html[data-accent="celadon"]{
+  --accent:#58b89d;--accent-soft:rgba(88,184,157,.14);--accent-line:rgba(88,184,157,.42);--on-accent:#0a1713;
+}
+html[data-accent="ochre"]{
+  --accent:#dbb05c;--accent-soft:rgba(219,176,92,.14);--accent-line:rgba(219,176,92,.42);--on-accent:#191308;--warm:#e57854;
+}
+
+/* 四组矿物颜料主色（暖纸浅色） */
+html[data-theme="light"][data-accent="cobalt"]{
+  --accent:#1d5fa3;--accent-soft:rgba(29,95,163,.10);--accent-line:rgba(29,95,163,.38);--on-accent:#fffdf9;
+}
+html[data-theme="light"][data-accent="vermilion"]{
+  --accent:#9e3522;--accent-soft:rgba(158,53,34,.10);--accent-line:rgba(158,53,34,.36);--on-accent:#fffdf9;
+}
+html[data-theme="light"][data-accent="celadon"]{
+  --accent:#1c6b56;--accent-soft:rgba(28,107,86,.10);--accent-line:rgba(28,107,86,.36);--on-accent:#fffdf9;
+}
+html[data-theme="light"][data-accent="ochre"]{
+  --accent:#875c0e;--accent-soft:rgba(135,92,14,.10);--accent-line:rgba(135,92,14,.38);--on-accent:#fffdf9;--warm:#b53d1b;
+}
+
+/* ==========================================================================
+   2. 基础排版、滚动条、图标与 chlora-ui 双向材料控件
+   ========================================================================== */
 *{box-sizing:border-box}
-body{
-  margin:0; background:var(--bg); color:var(--txt);
-  font:14px/1.55 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
-  -webkit-font-smoothing:antialiased;
+html{
+  scrollbar-width:thin;
+  scrollbar-color:var(--line-strong) transparent;
 }
+body{
+  margin:0;
+  padding-bottom:68px;
+  background:var(--bg);
+  color:var(--txt);
+  font:14px/1.55 system-ui,-apple-system,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;
+  -webkit-font-smoothing:antialiased;
+  line-break:strict;
+  overflow-x:clip;
+  transition:background-color var(--motion-theme) var(--motion-curve),color var(--motion-theme) var(--motion-curve);
+}
+::-webkit-scrollbar{width:7px;height:7px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:var(--line-strong);border-radius:999px}
+::-webkit-scrollbar-thumb:hover{background:var(--dim2)}
+
 button,select,input{font:inherit;color:inherit}
-button{cursor:pointer;border:1px solid var(--line);background:var(--panel2);border-radius:9px;padding:7px 12px;transition:.15s}
-button:hover{border-color:var(--accent);color:var(--accent)}
-button.ghost{background:transparent}
-button.primary{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+button{
+  display:inline-flex;align-items:center;justify-content:center;gap:5px;
+  cursor:pointer;
+  min-height:var(--ctl-h);
+  border:1px solid var(--line);
+  background:var(--panel2);
+  border-radius:6px;
+  padding:4px 10px;
+  font-size:12.5px;
+  line-height:1.25;
+  white-space:nowrap;
+  transition:background-color var(--motion-material) var(--motion-material-easing),
+             color var(--motion-material) var(--motion-material-easing),
+             border-color var(--motion-material) var(--motion-material-easing),
+             box-shadow var(--motion-material) var(--motion-material-easing),
+             opacity var(--motion-material) var(--motion-material-easing);
+}
+button:hover{border-color:var(--line-strong);background:var(--raised);color:var(--txt)}
+button:active{box-shadow:inset 0 2px 3px var(--press-shadow)}
+button:disabled{opacity:.42;cursor:not-allowed;box-shadow:none}
+button.ghost{background:transparent;border-color:transparent;color:var(--dim)}
+button.ghost:hover{background:var(--raised);border-color:var(--line);color:var(--txt)}
+button.ghost.on,
+button.on{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent);font-weight:600}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600}
+button.primary:hover{filter:brightness(1.06);background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+button.primary:active{box-shadow:inset 0 2px 4px rgba(0,0,0,.28)}
+button.icon-only{padding:4px 6px;min-width:var(--ctl-h)}
+
+.ico{
+  width:15px;height:15px;display:inline-block;vertical-align:-3px;flex:0 0 auto;pointer-events:none;
+}
 .hidden{display:none!important}
-/* 导出反馈 */
-#toast{position:fixed;left:50%;bottom:34px;transform:translate(-50%,14px);z-index:90;
-  background:var(--panel);color:var(--txt);border:1px solid var(--accent);border-radius:10px;
-  padding:9px 16px;font-size:13px;box-shadow:var(--shadow);opacity:0;pointer-events:none;transition:.22s}
+
+/* 可拖调数值框 (chlora-ui scrub-num) */
+.scrub-wrap{
+  display:inline-flex;align-items:center;gap:4px;
+  background:var(--well);border:1px solid var(--line);border-radius:6px;
+  padding:0 7px 0 4px;min-height:var(--ctl-h);
+  transition:border-color var(--motion-material) var(--motion-material-easing),
+             background-color var(--motion-material) var(--motion-material-easing);
+}
+.scrub-wrap:hover{border-color:var(--line-strong)}
+.scrub-wrap:focus-within,.scrub-wrap.is-scrubbing{border-color:var(--accent)}
+.scrub-num{
+  width:52px;background:transparent;border:0;padding:3px 4px;text-align:right;
+  font-size:12.5px;font-variant-numeric:tabular-nums;cursor:ns-resize;outline:none;
+}
+.scrub-num.is-scrubbing{color:var(--accent)}
+.scrub-unit{font-size:11px;color:var(--dim2);user-select:none}
+
+/* Toast 反馈 */
+#toast{
+  position:fixed;left:50%;bottom:74px;transform:translate(-50%,10px);z-index:120;
+  background:var(--panel);color:var(--txt);border:1px solid var(--accent);border-radius:8px;
+  padding:8px 15px;font-size:12.5px;box-shadow:var(--shadow);
+  opacity:0;pointer-events:none;
+  transition:opacity var(--motion-material) var(--motion-material-easing),
+             transform var(--motion-material) var(--motion-material-easing);
+}
 #toast.on{opacity:1;transform:translate(-50%,0)}
 
+/* ==========================================================================
+   3. 工作室吸顶双栏：48px 顶栏 + 38px 紧凑主音条（总高 86px）
+   ========================================================================== */
+.chrome{
+  position:sticky;top:0;z-index:40;
+  background:var(--panel);
+  border-bottom:1px solid var(--line);
+}
 .top{
-  display:flex;align-items:center;justify-content:space-between;gap:16px;
-  padding:14px 22px;border-bottom:1px solid var(--line);background:var(--panel);
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  height:48px;min-height:48px;padding:0 16px;
+  border-bottom:1px solid var(--line);
+  background:var(--panel);
+  flex-wrap:nowrap;
+}
+.brand-grp{display:flex;align-items:center;gap:8px;min-width:0;flex:0 0 auto}
+.brand{
+  display:flex;align-items:center;gap:8px;
+  font-weight:650;font-size:15px;letter-spacing:.2px;white-space:nowrap;
+}
+.brand-glyph{
+  width:20px;height:20px;flex:0 0 auto;color:var(--accent);
+}
+.brand .sub{font-weight:400;font-size:11.5px;color:var(--dim2);margin-left:2px}
+.libtoggle{display:none}
+@media (min-width:981px){ #btnLib{display:none!important} }
+@media (max-width:1540px){ .brand .sub{display:none} }
+
+.navtrack{
+  display:inline-flex;align-items:center;flex-wrap:nowrap;gap:2px;
+  padding:3px;border-radius:7px;min-height:32px;flex:0 1 auto;min-width:0;
+  background:var(--panel2);border:1px solid var(--line);
+}
+.navtrack button{
+  min-height:24px;padding:3px 9px;border-radius:5px;border-color:transparent;
+  font-size:12px;color:var(--dim);background:transparent;
+}
+.navtrack button:hover{background:var(--raised);color:var(--txt);border-color:transparent}
+.navtrack button.on{background:var(--accent-soft);color:var(--accent);border-color:var(--accent-line);font-weight:600}
+
+.utiltrack{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;justify-content:flex-end;flex:0 0 auto}
+.utiltrack button{min-height:var(--ctl-h);padding:4px 9px;border-radius:6px;border:1px solid var(--line);background:var(--panel2);color:var(--dim)}
+.utiltrack button:hover{background:var(--raised);border-color:var(--line-strong);color:var(--txt)}
+.utiltrack button.on{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent)}
+@media (max-width:1240px){
+  .top{gap:8px;padding:0 12px}
+  .navtrack button,.utiltrack button{padding:0 8px;gap:4px;font-size:12px}
+  .utiltrack{gap:4px}
+}
+@media (max-width:980px){
+  .top{height:auto;flex-wrap:wrap;padding:6px 12px}
+  .navtrack,.utiltrack{flex-wrap:wrap}
+}
+
+.midi-dot{
+  width:6px;height:6px;border-radius:50%;background:var(--dim2);flex:0 0 auto;
+  transition:background-color var(--motion-material) var(--motion-material-easing);
+}
+.midi-dot.connected,.midi-dot.on{background:var(--good)}
+.midi-dot.pulse,.midi-dot.active{background:var(--accent)}
+.midi-dot.err{background:var(--bad)}
+
+.badge-cnt{
+  display:inline-flex;align-items:center;justify-content:center;
+  min-width:16px;height:16px;padding:0 5px;border-radius:999px;
+  font-size:10px;font-weight:700;background:var(--accent);color:var(--on-accent);
+  font-variant-numeric:tabular-nums;
+}
+.badge-cnt[hidden]{display:none}
+
+/* 38px 紧凑主音条 */
+section.tonic{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  min-height:38px;padding:5px 16px;
+  background:var(--bg);
   flex-wrap:wrap;
 }
-.brand{display:flex;align-items:baseline;gap:10px;font-weight:650;font-size:16px;letter-spacing:.3px}
-.brand .mark{width:24px;height:24px;border-radius:7px;align-self:center;flex:0 0 auto;box-shadow:0 0 0 1px rgba(255,255,255,.14)}
-.brand .sub{font-weight:400;font-size:12px;color:var(--dim2);letter-spacing:0}
-.tools{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
-
-.tonic{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line);background:var(--panel)}
-.tonic>label{color:var(--dim);font-size:12px;letter-spacing:.5px}
-.notes{display:flex;gap:6px;flex-wrap:wrap}
+.tonic-left{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+section.tonic label{color:var(--dim2);font-size:11.5px;font-weight:600;letter-spacing:.4px}
+.notes{display:flex;gap:4px;flex-wrap:wrap}
 .note{
-  min-width:46px;padding:8px 0;border-radius:9px;border:1px solid var(--line);
-  background:var(--panel2);text-align:center;font-weight:600;font-size:13px;
+  min-width:38px;min-height:26px;padding:2px 6px;border-radius:6px;
+  border:1px solid var(--line);background:var(--panel);
+  text-align:center;font-weight:600;font-size:12px;color:var(--dim);
+  transition:background-color var(--motion-material) var(--motion-material-easing),
+             color var(--motion-material) var(--motion-material-easing),
+             border-color var(--motion-material) var(--motion-material-easing),
+             box-shadow var(--motion-material) var(--motion-material-easing);
 }
+.note:hover{background:var(--raised);border-color:var(--line-strong);color:var(--txt)}
+.note:active{box-shadow:inset 0 2px 3px var(--press-shadow)}
 .note.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
 
-/* 顶栏与主音条作为一个整体吸顶：滚到地图、进行台时仍然知道当前主音 */
-.chrome{position:sticky;top:0;z-index:20;background:var(--panel);border-bottom:1px solid var(--line)}
-.chrome .top,.chrome .tonic{position:static}
-.tools button.on{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
-.libtoggle{display:none}
-section[id],[id^="sec"]{scroll-margin-top:120px}
-/* 模块视图：详情区一次只显示一个模块；左栏音阶库始终保留 */
-.detail>section{display:none}
-.detail>section.on{display:block;margin:18px 0 0}
-body:not([data-view="scale"]) .detail>:not(section){display:none}
-@media print{ body:not([data-view="scale"]) .detail>:not(section){display:block} }
+.tonic-anchor{
+  font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  max-width:42ch;font-variant-numeric:tabular-nums;
+}
+.tonic-anchor b{color:var(--txt);font-weight:600}
+.tonic-anchor .char-accent{color:var(--warm);font-weight:600}
 
-.wrap{display:grid;grid-template-columns:330px minmax(0,1fr);gap:18px;padding:18px 22px 6px}
-.sitefoot{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;justify-content:center;
-  padding:14px 22px 22px;font-size:11px;color:var(--dim2);letter-spacing:.3px}
-.sitefoot .sf-name{color:var(--dim);font-weight:600}
-.sitefoot .sf-name i{font-style:normal;font-weight:400;letter-spacing:.6px;color:var(--dim2)}
-.sitefoot b{font-weight:600;color:var(--dim)}
-.sitefoot .sf-sep{opacity:.45}
-@media print{ .sitefoot{padding:10mm 0 0} }
+/* ==========================================================================
+   4. 主工作区网格与可折叠左侧音阶库（展开 256-310px / 折叠 40px）
+   ========================================================================== */
+.wrap{
+  display:grid;
+  grid-template-columns:clamp(256px,21vw,310px) minmax(0,1fr);
+  gap:16px;
+  padding:14px 16px 0;
+  align-items:start;
+  transition:grid-template-columns var(--motion-drawer) var(--motion-curve);
+}
+.wrap:has(.lib.is-collapsed),
+body[data-view="stage"] .wrap{
+  grid-template-columns:40px minmax(0,1fr);
+}
 
-.lib{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;display:flex;flex-direction:column;max-height:calc(100vh - 210px)}
-/* 窄窗：音阶库收成抽屉，正文不再被 420px 高的列表挤到屏幕外 */
+.lib{
+  position:sticky;top:96px;align-self:start;
+  background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+  overflow:hidden;display:flex;flex-direction:column;
+  max-height:calc(100vh - 172px);
+}
+.libtop{
+  display:flex;align-items:center;justify-content:space-between;gap:6px;
+  padding:7px 8px;border-bottom:1px solid var(--line);background:var(--panel2);
+}
+.libtitle{font-size:11.5px;font-weight:600;color:var(--dim);letter-spacing:.5px;padding-left:2px;white-space:nowrap}
+#btnLibCollapse{min-height:24px;min-width:24px;padding:2px 4px;border-radius:5px;border:1px solid transparent;background:transparent;color:var(--dim)}
+#btnLibCollapse:hover{background:var(--raised);border-color:var(--line);color:var(--txt)}
+#btnLibCollapse .ico{transition:transform var(--motion-material) var(--motion-material-easing)}
+
+/* 折叠态：40px 极简竖条 */
+.lib.is-collapsed .libtitle,
+.lib.is-collapsed .libhead,
+.lib.is-collapsed .begfilters,
+.lib.is-collapsed .famfilters,
+.lib.is-collapsed .list,
+.lib.is-collapsed .cmpquick,
+body[data-view="stage"] .lib .libtitle,
+body[data-view="stage"] .lib .libhead,
+body[data-view="stage"] .lib .begfilters,
+body[data-view="stage"] .lib .famfilters,
+body[data-view="stage"] .lib .list,
+body[data-view="stage"] .lib .cmpquick{
+  display:none;
+}
+.lib.is-collapsed .libtop,
+body[data-view="stage"] .lib .libtop{
+  justify-content:center;padding:8px 4px;border-bottom:0;background:var(--panel);
+}
+.lib.is-collapsed #btnLibCollapse .ico,
+body[data-view="stage"] .lib #btnLibCollapse .ico{
+  transform:rotate(180deg);
+}
+.lib-rail-label{
+  display:none;writing-mode:vertical-rl;font-size:11px;color:var(--dim2);
+  letter-spacing:2px;padding:10px 0;text-align:center;user-select:none;cursor:pointer;
+}
+.lib.is-collapsed .lib-rail-label,
+body[data-view="stage"] .lib .lib-rail-label{
+  display:block;
+}
+
+.libhead{display:flex;gap:6px;padding:8px;border-bottom:1px solid var(--line)}
+.libhead input{
+  flex:1;min-width:0;background:var(--well);border:1px solid var(--line);
+  border-radius:6px;padding:5px 8px;font-size:12.5px;outline:none;
+  transition:border-color var(--motion-material) var(--motion-material-easing);
+}
+.libhead input:focus{border-color:var(--accent)}
+.libhead select{
+  background:var(--panel2);border:1px solid var(--line);border-radius:6px;
+  padding:5px 6px;font-size:12px;outline:none;
+}
+
+/* 初学者快捷分组胶囊带 */
+.begfilters{
+  display:flex;flex-wrap:wrap;gap:4px;padding:7px 8px;
+  border-bottom:1px solid var(--line);background:var(--bg);
+}
+.begfilters button{
+  min-height:22px;padding:2px 7px;border-radius:5px;font-size:11px;
+  border:1px solid var(--line);background:var(--panel);color:var(--dim);
+}
+.begfilters button:hover{background:var(--raised);color:var(--txt)}
+.begfilters button.on{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent);font-weight:600}
+
+.famfilters{display:flex;flex-wrap:wrap;gap:4px;padding:0 8px}
+.famfilters:empty{display:none}
+
+.list{
+  overflow:auto;flex:1;padding:5px;
+  scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent;
+}
+.grp{
+  font-size:10.5px;color:var(--dim2);letter-spacing:.8px;
+  padding:10px 6px 4px;text-transform:uppercase;
+}
+.grpnote{font-weight:400;opacity:.7;margin-left:5px;letter-spacing:0;text-transform:none}
+.row{
+  display:flex;align-items:center;justify-content:flex-start;gap:6px;
+  padding:5px 7px;border-radius:7px;border:1px solid transparent;cursor:pointer;
+  transition:background-color var(--motion-material) var(--motion-material-easing),
+             border-color var(--motion-material) var(--motion-material-easing);
+}
+.row:hover{background:var(--panel2)}
+.row.a,.row.on{border-color:var(--accent-line);background:var(--accent-soft)}
+.row.b{border-color:var(--warm)}
+.row.a.b{border-color:var(--accent)}
+.bdot{flex:0 0 6px;width:6px;height:6px;border-radius:50%;background:var(--accent)}
+.rk{
+  flex:0 0 22px;text-align:right;
+  font-size:10.5px;color:var(--dim2);font-variant-numeric:tabular-nums;
+}
+.nm{flex:1 1 0%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nm1{display:flex;align-items:baseline;gap:5px;min-width:0;white-space:nowrap}
+.nm b{font-weight:600;font-size:13px;flex:0 0 auto}
+.nm i{font-style:normal;color:var(--dim);font-size:11.5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nm .sub{
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+  font-size:10.5px;font-weight:400;color:var(--dim2);margin-top:1px;line-height:1.4;
+  overflow:hidden;white-space:normal;
+}
+.tag{
+  flex:0 0 auto;font-size:10px;padding:1px 5px;border-radius:4px;border:1px solid var(--line);
+  color:var(--dim);white-space:nowrap;max-width:6.2em;overflow:hidden;text-overflow:ellipsis;
+}
+.tag.warn{color:var(--bad);border-color:var(--bad)}
+.tag.off{visibility:hidden}
+.pick{
+  flex:0 0 auto;min-height:20px;font-size:10px;padding:1px 5px;border-radius:4px;line-height:1.3;
+  color:var(--dim2);background:var(--panel2);border:1px solid var(--line);
+  opacity:0;
+}
+.row:hover .pick,.row:focus-within .pick,.pick.on,.pick.onB{opacity:1}
+.pick.on{color:var(--on-accent);background:var(--accent);border-color:var(--accent)}
+.pick.onB{color:var(--on-accent);background:var(--warm);border-color:var(--warm)}
+
+.cmpquick{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:7px 9px;border-top:1px solid var(--line);background:var(--panel2);font-size:11.5px;color:var(--dim);
+}
+.cmpquick:empty{display:none}
+
+/* 练耳防剧透：quiz 模式下隐藏左栏激活态 */
+body[data-view="quiz"] .lib .row.on,
+body[data-view="quiz"] .lib .row.a,
+body[data-view="quiz"] .lib .row.b{border-color:transparent;background:transparent}
+body[data-view="quiz"] .lib .pick.on,
+body[data-view="quiz"] .lib .pick.onB{color:var(--dim2);background:var(--panel2);border-color:var(--line);opacity:0}
+
+/* 窄屏左栏转抽屉 */
 @media (max-width:980px){
-  .wrap{grid-template-columns:1fr}
-  .libtoggle{display:inline-block}
-  .lib{position:fixed;left:0;top:0;bottom:0;width:min(86vw,380px);z-index:45;max-height:none;
-    border-radius:0 14px 14px 0;border-left:0;transform:translateX(-102%);
-    transition:transform .22s ease;box-shadow:var(--shadow)}
+  .wrap,
+  .wrap:has(.lib.is-collapsed),
+  body[data-view="stage"] .wrap{grid-template-columns:1fr}
+  .libtoggle{display:inline-flex}
+  #btnLibCollapse,.lib-rail-label{display:none!important}
+  .lib{
+    position:fixed;left:0;top:0;bottom:0;width:min(86vw,340px);z-index:65;max-height:none;
+    border-radius:0 10px 10px 0;border-left:0;
+    transform:translateX(-102%);
+    transition:transform var(--motion-material) var(--motion-curve);
+    box-shadow:var(--shadow);
+  }
+  .lib.is-collapsed .libtitle,
+  .lib.is-collapsed .libhead,
+  .lib.is-collapsed .begfilters,
+  .lib.is-collapsed .famfilters,
+  .lib.is-collapsed .list,
+  .lib.is-collapsed .cmpquick,
+  body[data-view="stage"] .lib .libtitle,
+  body[data-view="stage"] .lib .libhead,
+  body[data-view="stage"] .lib .begfilters,
+  body[data-view="stage"] .lib .famfilters,
+  body[data-view="stage"] .lib .list,
+  body[data-view="stage"] .lib .cmpquick{display:flex}
+  .lib.is-collapsed .list,body[data-view="stage"] .lib .list{display:block}
   .lib.open{transform:none}
-  .libscrim{position:fixed;inset:0;z-index:44;background:rgba(0,0,0,.5);opacity:0;pointer-events:none;transition:opacity .2s}
+  .libscrim{
+    position:fixed;inset:0;z-index:64;background:rgba(0,0,0,.5);
+    opacity:0;pointer-events:none;
+    transition:opacity var(--motion-material) var(--motion-material-easing);
+  }
   .libscrim.on{opacity:1;pointer-events:auto}
 }
 @media (min-width:981px){ .libscrim{display:none} }
-@media (prefers-reduced-motion:reduce){ .lib{transition:none} }
-.libhead{display:flex;gap:8px;padding:10px;border-bottom:1px solid var(--line)}
-.libhead input{flex:1;min-width:0;background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:7px 10px;outline:none}
-.libhead input:focus{border-color:var(--accent)}
-.libhead select{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:7px 6px;outline:none}
-.list{overflow:auto;flex:1;padding:6px}
-.grp{font-size:11px;color:var(--dim2);letter-spacing:1px;padding:12px 8px 4px;text-transform:uppercase}
-.grpnote{font-weight:400;opacity:.6;margin-left:6px;letter-spacing:0;text-transform:none}
-.row{
-  display:grid;grid-template-columns:22px minmax(0,1fr) auto auto auto;gap:6px;align-items:center;
-  padding:6px 8px;border-radius:9px;border:1px solid transparent;cursor:pointer;
-}
-.row:hover{background:var(--panel2)}
-.row.a{border-color:var(--accent);background:var(--accent-soft)}
-.row.b{border-color:var(--warm)}
-.row.a.b{border-color:var(--accent)}
-.rk{font-size:11px;color:var(--dim2);text-align:right;font-variant-numeric:tabular-nums}
-.nm{min-width:0;overflow:hidden}
-.nm1{display:flex;align-items:baseline;gap:6px;min-width:0;white-space:nowrap}
-.nm b{font-weight:600;flex:0 0 auto}
-.nm i{font-style:normal;color:var(--dim);font-size:12px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.nm .sub{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;font-size:10.5px;font-weight:400;
-  color:var(--dim2);letter-spacing:.2px;margin-top:2px;line-height:1.45;overflow:hidden;white-space:normal}
-.tag{font-size:10px;padding:1px 5px;border-radius:20px;border:1px solid var(--line);color:var(--dim);white-space:nowrap;max-width:6.4em;overflow:hidden;text-overflow:ellipsis}
-.tag.warn{color:var(--bad);border-color:var(--bad)}
-.tag.off{visibility:hidden}
-.pick{font-size:10px;padding:2px 6px;border-radius:6px;line-height:1.4;color:var(--dim2)}
-.pick.on{color:var(--bg);background:var(--accent);border-color:var(--accent)}
-.pick.onB{color:var(--bg);background:var(--warm);border-color:var(--warm)}
 
-.detail{min-width:0}
+/* ==========================================================================
+   5. 主画布与模块路由可见性（底部预留 76px 避让常驻 Dock）
+   ========================================================================== */
+.detail{min-width:0;padding-bottom:76px}
+section[id],[id^="sec"]{scroll-margin-top:96px}
+.detail>section{display:none}
+.detail>section.on,
+.detail>section:has(>.on){display:block;margin:0}
+body[data-view="scale"] .detail>section.borrowsec{display:block}
+body:not([data-view="scale"]) .detail>:not(section){display:none}
+body[data-view="morph"] .detail>#staffbox{display:block;margin:0 0 12px}
+body[data-view="stage"] .detail>#secStage{display:block}
 
-/* ---------- 打印：只留当前这一页的谱例，工具栏与其它面板全部收起 ---------- */
-@media print{
-  html[data-theme], html[data-theme][data-accent]{
-    --bg:#fff; --panel:#fff; --panel2:#fff; --line:#c9ced8; --txt:#14171c; --dim:#3f4550;
-    --dim2:#5c636f; --accent:#0b5c9e; --accent-soft:rgba(11,92,158,.08); --accent-line:rgba(11,92,158,.40); --warm:#8a4a00; --good:#14603a; --bad:#8f2015;
-    --shadow:none; --stylec:#1a6ea8; --styleline:#a9cce8; --moodc:#8a5a12; --moodline:#e0c49b;
-  }
-  body{background:#fff;color:#14171c}
-  header.top, section.tonic, aside.lib, #secMap, #secMorph, #secDeck, #secQuiz, #secMidi,
-  section.cmp, .expseg, .deckstaffbar, .actions, .tunerow, .strip, .staffbar .seg, .pentaopts,
-  #stripLabel, .vseg, .freqline, .hint{display:none!important}
-  .wrap{display:block!important;padding:0;gap:0}
-  .detail{padding:0}
-  .staffbox{border:0;background:#fff}
-  .staffwrap{border:0;background:#fff;padding:0}
-  .card, .badge, .staffbox, .nearlist{break-inside:avoid}
-  .cards{grid-template-columns:repeat(4,1fr)}
-  .mhead h2{font-size:20px}
-  @page{margin:14mm 12mm}
+/* L1 标题、性格胶囊、直觉导语块与数理参数 */
+.mhead{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.mhead h2{margin:0;font-size:21px;font-weight:700;letter-spacing:.2px}
+.mhead h2 small{font-size:13px;color:var(--dim);font-weight:400;margin-left:7px}
+.badges{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+.badge{
+  font-size:11px;padding:2px 8px;border-radius:5px;
+  background:var(--panel2);border:1px solid var(--line);color:var(--dim);
 }
-.mhead{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
-.mhead h2{margin:0;font-size:22px;letter-spacing:.2px}
-.mhead h2 small{font-size:13px;color:var(--dim);font-weight:400;margin-left:8px}
-.badges{display:flex;gap:6px;flex-wrap:wrap}
-.badge{font-size:11px;padding:2px 8px;border-radius:20px;background:var(--panel2);border:1px solid var(--line);color:var(--dim)}
-.badge.acc{color:var(--accent);border-color:var(--accent)}
-.badge.mono{font-family:ui-monospace,Consolas,monospace;letter-spacing:.5px}
-button.ghost.on{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+.badge.acc{color:var(--accent);border-color:var(--accent-line);background:var(--accent-soft)}
+.badge.mono{font-family:ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums}
 .badge.warm{color:var(--warm);border-color:var(--warm)}
 .badge.style{color:var(--stylec);border-color:var(--styleline)}
 .badge.mood{color:var(--moodc);border-color:var(--moodline)}
-.revnote{margin:10px 0 0;padding:9px 12px;border-left:3px solid var(--bad);background:var(--panel2);border-radius:0 8px 8px 0;color:var(--dim);font-size:12.5px}
-.aboutline{margin:8px 0 2px;color:var(--dim);font-size:12.5px;line-height:1.65;max-width:88ch}
-.aboutline b{color:var(--dim2);font-weight:600}
+.badge.majc{color:var(--ch-maj);border-color:var(--ch-maj-line)}
+.badge.domc{color:var(--ch-dom);border-color:var(--ch-dom-line)}
+.badge.minc{color:var(--ch-min);border-color:var(--ch-min-line)}
+
+.aboutline{
+  margin:10px 0 6px;padding:8px 12px;
+  border-left:2px solid var(--accent);border-radius:0 6px 6px 0;
+  background:var(--panel);color:var(--txt);
+  font-size:13.5px;line-height:1.65;max-width:92ch;
+}
+.aboutline b{color:var(--dim);font-weight:600}
 .aboutline .src{color:var(--accent);font-weight:600}
+.mmeta{
+  font-family:ui-monospace,Consolas,monospace;font-size:11.5px;color:var(--dim2);
+  font-variant-numeric:tabular-nums;margin:2px 0 8px;display:flex;gap:12px;flex-wrap:wrap;
+}
+.mmeta:empty{display:none}
 
-.striplabel{font-size:11px;color:var(--dim2);letter-spacing:1px;margin:16px 0 7px}
-.strip{display:grid;grid-template-columns:repeat(13,1fr);gap:4px}
-.cell{position:relative;padding:9px 0 7px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);text-align:center;cursor:pointer;transition:.12s;overflow:hidden}
-.cell:hover{transform:translateY(-2px)}
-.cell .deg{font-size:11px;color:var(--accent);font-weight:700;height:15px}
-.cell .nm{font-size:12px;color:var(--dim2);font-weight:600}
-.cell:not(.in){opacity:.45}
-.cell.in{opacity:1;background:var(--accent-soft);border-color:var(--accent-line)}
-.cell.in .nm{color:var(--txt)}
-.cell.tonic{box-shadow:inset 0 -3px 0 var(--accent)}
-.cell .tick{position:absolute;left:0;right:0;bottom:0;height:2px;background:transparent}
-.cell.black .tick{background:var(--dim2);opacity:.35}
+.actions{display:flex;gap:7px;flex-wrap:wrap;align-items:center;margin:10px 0 8px}
+.chk{display:inline-flex;align-items:center;gap:5px;color:var(--dim);font-size:12.5px;cursor:pointer;user-select:none}
+.chk input{accent-color:var(--accent);cursor:pointer}
 
-.actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:14px}
-.chk{display:flex;align-items:center;gap:6px;color:var(--dim);font-size:12.5px}
+.tonedrawer{
+  margin:8px 0 12px;border:1px solid var(--line);border-radius:8px;
+  background:var(--panel);padding:6px 12px;
+}
+.tonedrawer summary{
+  cursor:pointer;font-size:12px;color:var(--dim);list-style:none;
+  display:flex;align-items:center;justify-content:space-between;gap:8px;user-select:none;
+}
+.tonedrawer summary::-webkit-details-marker{display:none}
+.tonedrawer summary .chev{
+  color:var(--dim2);
+  transition:transform var(--motion-material) var(--motion-material-easing);
+}
+.tonedrawer[open] summary .chev{transform:rotate(90deg)}
+.tonedrawer[open]{padding-bottom:10px}
 
-.cardshead{font-size:11px;color:var(--dim2);letter-spacing:1px;margin:20px 0 8px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.tunerow{display:flex;align-items:center;gap:18px;flex-wrap:wrap;margin:12px 0 0;font-size:12px;color:var(--dim2)}
-.tunerow .tgroup{display:flex;align-items:center;gap:6px}
-.tunerow .tbtn{padding:2px 9px;font-size:11.5px;min-width:30px}
-.tunerow .tbtn.on{border-color:var(--accent);color:var(--accent)}
-.tunerow b{color:var(--txt);font-variant-numeric:tabular-nums;min-width:22px;text-align:center}
-.tunerow input{width:66px;padding:3px 6px;border-radius:7px;border:1px solid var(--line);background:var(--panel2);color:var(--txt);font:inherit;font-size:12px}
+.tunerow{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:10px 0 0;font-size:12px;color:var(--dim2)}
+.tunerow .tgroup{display:inline-flex;align-items:center;gap:5px}
+.tunerow .tbtn{min-height:24px;padding:2px 8px;font-size:11.5px;min-width:26px}
+.tunerow .tbtn.on{border-color:var(--accent-line);color:var(--accent);background:var(--accent-soft)}
+.tunerow b{color:var(--txt);font-variant-numeric:tabular-nums;min-width:20px;text-align:center}
 .tunerow .tnote{color:var(--dim);font-size:11px}
-.freqline{font-size:11px;color:var(--dim);margin-top:7px;line-height:2;letter-spacing:.2px}
+.tunerow .tunseg button{min-height:24px;padding:2px 9px;font-size:11.5px}
+.freqline{font-size:11px;color:var(--dim);margin-top:7px;line-height:1.9;font-variant-numeric:tabular-nums}
 .freqline b{color:var(--dim2);font-weight:600}
-.freqline .fq{white-space:nowrap;margin-right:9px}
-.tunerow .tunseg button{padding:2px 10px;font-size:11.5px}
-.charline{font-size:11.5px;color:var(--dim2);margin-top:4px;letter-spacing:.2px}
-.charline b{color:var(--warm);font-weight:600;letter-spacing:1px}
-.charline .ck{display:inline-block;margin-right:7px;padding:1px 7px;border-radius:20px;
-  border:1px solid var(--line);color:var(--dim);font-size:10.5px}
-.svstaff .nh.hi{fill:var(--warm)}
-.svstaff .ch{transition:opacity .08s}
-.svstaff .ch.hl .nh{fill:var(--accent)}
-.svstaff .ch.hl .st{stroke:var(--accent)}
-.svstaff .ch.hl .acc{fill:var(--accent)}
-.cardshead .seg button{padding:3px 10px;font-size:11px}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:8px}
-.card{
-  border:1px solid var(--line);background:var(--panel);border-radius:11px;padding:10px 10px 9px;
-  cursor:pointer;transition:.12s;position:relative;overflow:hidden;
+.freqline .fq{white-space:nowrap;margin-right:8px}
+.charline{font-size:11.5px;color:var(--dim2);margin:6px 0 0}
+.charline b{color:var(--warm);font-weight:600}
+.charline .ck{
+  display:inline-block;margin-right:6px;padding:1px 7px;border-radius:4px;
+  border:1px solid var(--line);color:var(--dim);font-size:10.5px;background:var(--panel);
 }
-.card:hover{border-color:var(--accent);transform:translateY(-2px)}
-.card:active{transform:translateY(0)}
-.card .deg{font-size:11px;color:var(--dim);letter-spacing:.5px}
-.card .nm{font-size:14px;font-weight:650;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.card .nt{font-size:11.5px;color:var(--dim2);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.card.tonic-card{border-color:var(--accent-line)}
-.card .qc{position:absolute;top:8px;right:8px;font-size:9.5px;color:var(--dim2)}
 
-.nearest{margin:18px 0 0}
-
-/* 借来的和弦：两组小卡，点一下试听并把谱面切过去 */
-.borrowsec{margin:22px 0 6px}
-.borrowrow{display:flex;gap:26px;flex-wrap:wrap;align-items:flex-start}
-.borrowgroup{flex:0 1 auto;max-width:100%}
-.bghead{display:flex;align-items:baseline;gap:8px;margin:2px 0 7px}
-.bghead b{font-size:12px;font-weight:650;color:var(--fg)}
-.bghead i{font-style:normal;font-size:10.5px;color:var(--dim2)}
-.bgrid{display:flex;gap:6px;flex-wrap:wrap}
-.bch{
-  border:1px solid var(--line);background:var(--panel);border-radius:9px;padding:6px 9px 5px;
-  cursor:pointer;transition:.12s;text-align:left;color:inherit;font:inherit;min-width:96px;position:relative;
+/* L2 响应式五线谱 */
+.staffbox{
+  border:1px solid var(--line);border-radius:var(--radius);
+  background:var(--panel);padding:8px 12px 10px;margin:10px 0 12px;
 }
-.bch .add{position:absolute;top:1px;right:1px;width:15px;height:15px;line-height:13px;text-align:center;
-  border-radius:4px;font-size:11px;font-style:normal;color:var(--dim2);opacity:0;transition:opacity .12s}
-.bch:hover .add{opacity:1}
-.bch .add:hover{background:var(--accent);color:#08111c}
-.bch:hover{border-color:var(--accent);transform:translateY(-1px)}
-.bch.on{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
-.bch b{display:block;font-size:11px;color:var(--dim);font-weight:500;letter-spacing:.3px}
-.bch u{display:block;font-size:13px;font-weight:650;text-decoration:none;margin-top:1px}
-.bch s{display:block;font-size:10.5px;color:var(--dim2);text-decoration:none;margin-top:2px;white-space:nowrap}
-.bch.sec b{color:var(--warm)}
-.bempty{font-size:11px;color:var(--dim2);padding:6px 2px}
-
-.nearlist{display:flex;gap:8px;flex-wrap:wrap}
-.nr{border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:8px 12px;cursor:pointer;min-width:150px}
-.nr:hover{border-color:var(--accent)}
-.nr b{display:block;font-size:13px}
-.nr span{font-size:11px;color:var(--dim2)}
-
-.cmp{margin:18px 22px 30px;border:1px solid var(--line);background:var(--panel);border-radius:var(--radius);padding:14px 16px}
-.cmphead{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
-.cmpsel{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.cmpsel select{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:7px 8px}
-.cmpsel span{color:var(--dim2);font-size:12px}
-.cmpbody{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin-top:12px}
-.box{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:11px 13px}
-.box h4{margin:0 0 6px;font-size:11px;color:var(--dim2);letter-spacing:1px;font-weight:600}
-.box p{margin:0;font-size:13px;word-break:break-word}
-.box .big{font-size:20px;font-weight:700;color:var(--accent)}
-.box .mono{font-family:ui-monospace,Consolas,monospace;font-size:12.5px}
-
-.panel{margin:18px 22px 0;border:1px solid var(--line);background:var(--panel);border-radius:var(--radius);padding:14px 16px}
-.phead{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px}
-.phead h3{margin:0;font-size:14px;font-weight:650;letter-spacing:.2px}
-.phead h3 small{font-weight:400;font-size:11.5px;color:var(--dim2);margin-left:8px}
-.hint{color:var(--dim2);font-size:11.5px;margin:8px 0 0;line-height:1.7}
-.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:11px;color:var(--dim)}
-.legend i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;vertical-align:1px}
-
-#map{width:100%;height:auto;display:block;background:var(--panel2);border-radius:10px;border:1px solid var(--line)}
-#map .edge{stroke:var(--line);stroke-width:1}
-#map .edge.d0{stroke:var(--accent);stroke-opacity:.45}
-#map .node{cursor:pointer}
-#map .node circle:not(.hit){fill:var(--panel);stroke-width:1.4;transition:.15s}
-#map .node text{fill:var(--dim);font-size:9px;text-anchor:middle;pointer-events:none;font-family:ui-monospace,Consolas,monospace}
-#map .node:hover circle{fill:var(--accent-soft)}
-#map .node.sel circle:not(.hit){fill:var(--accent);stroke:var(--accent)}
-#map .node.sel text{fill:var(--txt);font-weight:700}
-#map .node{transition:opacity .3s}
-#map .vec{stroke-width:1.6;stroke-dasharray:5 4;animation:vecdash 1.6s linear infinite}
-#map .ahead{stroke:none}
-#map .veclab{fill:var(--dim);font-size:8px;text-anchor:middle;font-family:ui-monospace,Consolas,monospace;opacity:.75}
-#map .selhalo{stroke-width:1.2;stroke-opacity:.5;stroke-dasharray:3 4}
-#map .ring{fill:none;stroke:var(--line);stroke-width:1;stroke-dasharray:2 6;opacity:.75}
-#map .ringlab{fill:var(--dim);font-size:8px;opacity:.6;font-family:ui-monospace,Consolas,monospace}
-@keyframes vecdash{to{stroke-dashoffset:-18}}
-@media (prefers-reduced-motion: reduce){#map .vec{animation:none}}
-
-.morphbody{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:18px}
-@media (max-width:900px){ .morphbody{grid-template-columns:1fr} }
-.mrow{display:grid;grid-template-columns:44px minmax(90px,1fr) 34px 56px 62px;gap:10px;align-items:center;padding:3px 0;border-bottom:1px dashed var(--line)}
-.mrow:last-child{border-bottom:0}
-.mrow .d{color:var(--dim2);font-size:11.5px;letter-spacing:.5px}
-.mrow .n{font-weight:600;font-family:ui-monospace,Consolas,monospace;font-size:12.5px}
-.mrow input.rg{width:100%;height:18px;accent-color:var(--accent);cursor:pointer;background:transparent}
-.mrow .v{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--dim);text-align:center}
-.mrow .v.act{color:var(--accent);font-weight:700}
-.mrow .s{font-size:11px;color:var(--dim2)}
-.mres{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px 13px;align-self:start}
-.mres h4{margin:0 0 6px;font-size:11px;color:var(--dim2);letter-spacing:1px;font-weight:600}
-.mres .big{font-size:16px;font-weight:650;margin:2px 0 4px;line-height:1.35}
-.mres .mono{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--dim)}
-.mres p{margin:6px 0 0;font-size:12px;color:var(--dim2);line-height:1.6}
-
-.staffwrap{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:6px 10px;overflow-x:auto;display:block;max-width:940px;margin:0 auto}
-#staff,#deckStaff{display:block;max-width:none;height:auto;margin:0 auto}
+.staffbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap}
+.staffwrap{
+  background:transparent;border:0;border-radius:8px;padding:2px 0;
+  overflow-x:auto;display:block;width:100%;
+}
+#staff,#chordStaff,#deckStaff{display:block;max-width:100%;height:auto;margin:0 auto}
 .svstaff text{font-family:Bravura,"Bravura Text",serif}
 .svstaff .sl{stroke:currentColor;stroke-width:1.3;opacity:.55;stroke-linecap:butt}
 .svstaff .bl{stroke:currentColor;stroke-width:1.6;opacity:.8;stroke-linecap:butt}
 .svstaff .bl2{stroke:currentColor;stroke-width:3.4;opacity:.9;stroke-linecap:butt}
 .svstaff .led{stroke:currentColor;stroke-width:1.6;opacity:.6;stroke-linecap:butt}
 .svstaff .st{stroke:currentColor;stroke-width:1.2;opacity:.85;stroke-linecap:butt}
-.svstaff .nh{fill:currentColor;font-size:40px}
-.svstaff .clef{fill:currentColor;font-size:40px}
-.svstaff .ksig,.svstaff .acc{fill:currentColor;font-size:40px}
-.svstaff .ts,.svstaff .rst,.svstaff .dot{fill:currentColor;font-size:40px}
+.svstaff .nh,.svstaff .clef,.svstaff .ksig,.svstaff .acc,.svstaff .ts,.svstaff .rst,.svstaff .dot,.svstaff .brc{fill:currentColor;font-size:40px}
 .svstaff .tie{fill:currentColor;opacity:.85}
-.svstaff .brc{fill:currentColor;font-size:40px;opacity:.95}
-/* 直连谱号两端的短横：只描边不填色 */
 .svstaff .brk{fill:none;stroke:currentColor;stroke-width:1.3;opacity:.9;stroke-linecap:round}
-.svstaff .lab,.svstaff .cnm{font-family:ui-sans-serif,system-ui,"Microsoft YaHei",sans-serif;text-anchor:middle;fill:currentColor;opacity:.72;font-size:11px}
-.staffbox{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:8px 10px 10px;margin:12px 0}
-.staffbar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px;flex-wrap:wrap}
-.staffbox .staffwrap{border:0;background:transparent;padding:0;max-width:none}
+.svstaff .lab,.svstaff .cnm{font-family:ui-sans-serif,system-ui,"Microsoft YaHei",sans-serif;text-anchor:middle;fill:currentColor;opacity:.75;font-size:11px}
+.svstaff .nh.hi{fill:var(--warm)}
+.svstaff .ch{transition:opacity 100ms ease}
+.svstaff .ch.hl .nh,.svstaff .ch.hl .acc{fill:var(--accent)}
+.svstaff .ch.hl .st{stroke:var(--accent)}
+.svstaff .warn{fill:var(--bad);stroke:none}
+.svstaff .satb-arc{fill:none;stroke:var(--satb-arc);stroke-width:2;stroke-dasharray:4 3}
+
+.seg{display:inline-flex;align-items:center;gap:3px;flex-wrap:wrap}
+.seg button{min-height:24px;padding:2px 9px;font-size:11.5px;border-radius:5px;border:1px solid var(--line);background:var(--panel2);color:var(--dim)}
+.seg button:hover{background:var(--raised);color:var(--txt);border-color:var(--line-strong)}
+.seg button.on{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent);font-weight:600}
 .expseg{margin-left:auto}
-.expseg button{padding:3px 9px;font-size:11px;letter-spacing:.4px}
-.deckstaffbar{display:flex;align-items:center;gap:10px;margin-top:10px}
-.deckstaffbar .striplabel{margin:0}
-.deckstaffbar .seg{margin-left:auto}
-.deckstaffbar button{padding:3px 9px;font-size:11px;letter-spacing:.4px}
-.seg{display:flex;gap:6px}
+.striplabel{font-size:11px;font-weight:600;color:var(--dim2);letter-spacing:.6px;margin:0}
 .hint2{font-size:11.5px;color:var(--dim2)}
-.chordbox{background:var(--panel2)}
-.chordbox .staffwrap{justify-content:center}
+
+/* L3 三视图双向乐器条 (#instBox) */
+.instbox{
+  border:1px solid var(--line);border-radius:var(--radius);
+  background:var(--panel);padding:9px 12px 11px;margin:12px 0;
+}
+.instbar{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  flex-wrap:wrap;margin-bottom:8px;
+}
+.inst-legend{display:inline-flex;align-items:center;gap:10px;font-size:11px;color:var(--dim2);flex-wrap:wrap}
+.inst-legend span{display:inline-flex;align-items:center;gap:4px}
+.inst-legend i{width:7px;height:7px;border-radius:50%;display:inline-block}
+.inst-mount{min-height:40px;overflow-x:auto}
+
+.strip{display:grid;grid-template-columns:repeat(13,minmax(0,1fr));gap:4px;margin-top:6px}
+.cell{
+  display:block;position:relative;padding:8px 0 6px;border-radius:7px;
+  border:1px solid var(--line);background:var(--panel2);text-align:center;cursor:pointer;
+  overflow:hidden;
+  transition:border-color var(--motion-material) var(--motion-material-easing),
+             background-color var(--motion-material) var(--motion-material-easing),
+             box-shadow var(--motion-material) var(--motion-material-easing),
+             opacity var(--motion-material) var(--motion-material-easing);
+}
+.cell:hover{border-color:var(--accent-line);background:var(--raised)}
+.cell:active{box-shadow:inset 0 2px 3px var(--press-shadow)}
+.cell .deg{font-size:11px;color:var(--accent);font-weight:700;height:15px}
+.cell .nm{font-size:12px;color:var(--dim2);font-weight:600}
+.cell:not(.in){opacity:.42}
+.cell.black:not(.in){background:var(--well)}
+.cell.in{opacity:1;background:var(--accent-soft);border-color:var(--accent-line)}
+.cell.in .nm{color:var(--txt)}
+.cell.tonic{box-shadow:inset 0 -3px 0 var(--accent)}
+.cell .tick{position:absolute;left:0;right:0;bottom:0;height:2px;background:transparent}
+.cell.black .tick{background:var(--dim2);opacity:.35}
+
+/* L4 中国五声三七声预设条 (#pentaOpts + #pentaPresets) */
+.pentaopts{
+  display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;
+  margin:10px 0 4px;padding:8px 11px;
+  border:1px solid var(--line);border-radius:8px;background:var(--panel);
+}
+.pentaopts .pgrp{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.pentaopts .plab{font-size:11.5px;color:var(--dim2);font-weight:600;margin-right:2px}
+.pentaopts button{
+  min-height:24px;font-size:12px;padding:2px 9px;border-radius:6px;
+  border:1px solid var(--line);background:var(--panel2);color:var(--dim);
+}
+.pentaopts button:hover{color:var(--txt);background:var(--raised)}
+.pentaopts button.on{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent);font-weight:600}
+.pentaopts button:disabled{opacity:.38;cursor:not-allowed}
+
+/* L5 本位和弦卡 (#cards) + 选中和弦谱 (#chordStaff) */
+.cardshead{
+  font-size:11.5px;font-weight:600;color:var(--dim2);letter-spacing:.5px;
+  margin:16px 0 8px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(124px,1fr));gap:8px}
+.card{
+  border:1px solid var(--line);background:var(--panel);border-radius:9px;
+  padding:9px 10px 8px;cursor:pointer;position:relative;overflow:hidden;
+  transition:border-color var(--motion-material) var(--motion-material-easing),
+             background-color var(--motion-material) var(--motion-material-easing),
+             box-shadow var(--motion-material) var(--motion-material-easing);
+}
+.card:hover{border-color:var(--accent-line);background:var(--panel2)}
+.card:active{box-shadow:inset 0 2px 3px var(--press-shadow)}
+.card.tonic-card{border-color:var(--accent-line)}
+.card.sel{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.card .deg{font-size:11px;color:var(--dim);letter-spacing:.4px;display:flex;align-items:center;gap:5px;padding-right:24px}
+.card .nm{font-size:14.5px;font-weight:650;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .nt{font-size:11.5px;color:var(--dim2);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .qc{position:absolute;top:9px;right:30px;font-size:9.5px;color:var(--dim2)}
+
+/* 初学者中文功能标签 (.fn-tag) */
+.fn-tag{
+  display:inline-flex;align-items:center;padding:0 5px;border-radius:4px;
+  font-size:10px;font-weight:600;line-height:1.55;border:1px solid currentColor;
+  background:transparent;white-space:nowrap;
+}
+.fn-tag.fn-tonic{color:var(--fn-tonic)}
+.fn-tag.fn-sub{color:var(--fn-sub)}
+.fn-tag.fn-dom{color:var(--fn-dom)}
+.fn-tag.fn-bor{color:var(--fn-bor)}
+
+.card .add,.bch .add{
+  position:absolute;top:4px;right:4px;width:24px;height:24px;min-height:24px;min-width:24px;
+  padding:0;display:inline-flex;align-items:center;justify-content:center;
+  border:1px solid transparent;border-radius:5px;background:transparent;
+  color:var(--dim2);opacity:.65;cursor:pointer;
+}
+.card:hover .add,.card:focus-within .add,.bch:hover .add,.bch:focus-within .add{opacity:1}
+.card .add:hover,.card .add:focus-visible,.bch .add:hover,.bch .add:focus-visible{
+  opacity:1;background:var(--accent);border-color:var(--accent);color:var(--on-accent);
+}
+
+.chordbox{background:var(--panel)}
 .chordbox .staffbar{justify-content:flex-start}
 .chordbox .hint2{margin-left:auto}
 .csctl{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.csctl .seg button{padding:3px 9px;font-size:11px}
-.csctl .seg button[disabled]{opacity:.3;cursor:default}
-.badge.majc{color:#f0c069;border-color:rgba(240,192,105,.45)}
-.badge.domc{color:#e08b5a;border-color:rgba(224,139,90,.5)}
-.badge.minc{color:#8ea6ff;border-color:rgba(142,166,255,.45)}
-.ct{font-size:10px;padding:1px 5px;border-radius:6px;border:1px solid var(--line);color:var(--dim2);line-height:1.5}
-.ct.M{color:#f0c069;border-color:rgba(240,192,105,.45)}
-.ct.m{color:#8ea6ff;border-color:rgba(142,166,255,.45)}
-.card.sel{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+.ct{font-size:10px;padding:1px 5px;border-radius:4px;border:1px solid var(--line);color:var(--dim2);line-height:1.5}
+.ct.M{color:var(--ch-maj);border-color:var(--ch-maj-line)}
+.ct.m{color:var(--ch-min);border-color:var(--ch-min-line)}
 
-.deck{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:8px}
-@media (max-width:1100px){ .deck{grid-template-columns:repeat(4,minmax(0,1fr))} }
-.slot{min-height:62px;border:1px dashed var(--line);border-radius:10px;background:var(--panel2);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:6px 4px;font-size:12px;color:var(--dim2);transition:.12s}
+.nearest{margin:16px 0 0}
+.nearlist{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.nr{
+  border:1px solid var(--line);background:var(--panel);border-radius:8px;
+  padding:7px 11px;cursor:pointer;min-width:148px;
+  transition:border-color var(--motion-material) var(--motion-material-easing),
+             background-color var(--motion-material) var(--motion-material-easing),
+             box-shadow var(--motion-material) var(--motion-material-easing);
+}
+.nr:hover{border-color:var(--accent-line);background:var(--panel2)}
+.nr:active{box-shadow:inset 0 2px 3px var(--press-shadow)}
+.nr b{display:block;font-size:13px}
+.nr span{font-size:11px;color:var(--dim2)}
+
+/* L6 七标签高阶和声与负和声抽屉 (.borrowsec) */
+.borrowsec{
+  margin:18px 0 8px;padding:12px 14px;
+  border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);
+}
+.harm-tabs{
+  display:flex;gap:4px;flex-wrap:wrap;margin:8px 0 10px;
+  padding:3px;border-radius:7px;background:var(--panel2);border:1px solid var(--line);
+}
+.harm-tabs button{
+  min-height:24px;padding:3px 9px;border-radius:5px;border-color:transparent;
+  background:transparent;color:var(--dim);font-size:11.5px;
+}
+.harm-tabs button:hover{background:var(--raised);color:var(--txt)}
+.harm-tabs button.on{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent);font-weight:600}
+
+.neg-axis{
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  padding:7px 10px;margin:0 0 10px;border-radius:7px;
+  background:var(--well);border:1px solid var(--line);
+  font-size:12px;color:var(--dim);font-family:ui-monospace,Consolas,monospace;
+}
+.neg-axis:empty,.neg-axis.hidden{display:none}
+.neg-axis b{color:var(--warm)}
+
+.borrowrow{display:flex;gap:20px;flex-wrap:wrap;align-items:flex-start}
+.borrowgroup{flex:1 1 280px;max-width:100%}
+.bghead{display:flex;align-items:baseline;gap:8px;margin:2px 0 7px}
+.bghead b{font-size:12px;font-weight:650;color:var(--txt)}
+.bghead i{font-style:normal;font-size:10.5px;color:var(--dim2)}
+.bgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(152px,1fr));gap:7px}
+.bch{
+  border:1px solid var(--line);background:var(--panel2);border-radius:8px;
+  padding:7px 28px 6px 9px;cursor:pointer;text-align:left;color:inherit;font:inherit;
+  min-width:110px;position:relative;display:block;
+  transition:border-color var(--motion-material) var(--motion-material-easing),
+             background-color var(--motion-material) var(--motion-material-easing),
+             box-shadow var(--motion-material) var(--motion-material-easing);
+}
+.bch:hover{border-color:var(--accent-line);background:var(--raised)}
+.bch:active{box-shadow:inset 0 2px 3px var(--press-shadow)}
+.bch.on{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.bch b{display:block;font-size:11px;color:var(--dim);font-weight:500}
+.bch u{display:block;font-size:13.5px;font-weight:650;text-decoration:none;margin-top:1px}
+.bch s{display:block;font-size:10.5px;color:var(--dim2);text-decoration:none;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bch .res-pill,.bch .bch-res{
+  display:inline-block;margin-top:4px;padding:1px 6px;border-radius:4px;
+  font-size:10px;color:var(--accent);background:var(--accent-soft);border:1px solid var(--accent-line);
+}
+.bch .btip,.bch .bch-tip{display:block;margin-top:3px;font-size:10.5px;color:var(--dim);line-height:1.45}
+.bch.sec b{color:var(--warm)}
+.bempty{font-size:11.5px;color:var(--dim2);padding:6px 2px}
+
+/* ==========================================================================
+   6. 对比 / 星图 / 变形 / 练耳 独立模块面板
+   ========================================================================== */
+.cmp,.panel{
+  border:1px solid var(--line);background:var(--panel);border-radius:var(--radius);
+  padding:14px 16px;margin:0;
+}
+.cmphead,.phead{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.phead h3{margin:0;font-size:14.5px;font-weight:650;letter-spacing:.2px}
+.phead h3 small{font-weight:400;font-size:11.5px;color:var(--dim2);margin-left:7px}
+.cmpsel{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cmpsel select{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:5px 8px;font-size:12.5px}
+.cmpsel span{color:var(--dim2);font-size:12px}
+.cmpbody{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-top:10px}
+.box{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+.box h4{margin:0 0 5px;font-size:11px;color:var(--dim2);letter-spacing:.8px;font-weight:600}
+.box p{margin:0;font-size:13px;word-break:break-word}
+.box .big{font-size:19px;font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums}
+.box .mono{font-family:ui-monospace,Consolas,monospace;font-size:12px}
+
+.hint{color:var(--dim2);font-size:11.5px;margin:8px 0 0;line-height:1.65}
+.legend{display:flex;gap:10px;flex-wrap:wrap;font-size:11px;color:var(--dim)}
+.legend i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px;vertical-align:1px}
+
+/* 星图 #map + 路径演进条 */
+.maptools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mappathbar{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  padding:7px 11px;margin:0 0 8px;border-radius:7px;
+  background:var(--well);border:1px solid var(--accent-line);font-size:12px;color:var(--txt);
+}
+.mappathbar.hidden{display:none}
+#map{
+  width:100%;height:auto;display:block;
+  background:var(--well);border-radius:8px;border:1px solid var(--line);
+  cursor:grab;touch-action:none;user-select:none;
+}
+#map.dragging{cursor:grabbing}
+#map .node .hit{fill:transparent;stroke:none;pointer-events:all}
+#map .node .hit:hover{cursor:pointer}
+#map .edge{stroke:var(--line);stroke-width:1}
+#map .edge.d0{stroke:var(--accent);stroke-opacity:.45}
+#map .edge.path-hl{stroke:var(--warm);stroke-width:2.2;stroke-opacity:.95}
+#map .node{cursor:pointer;transition:opacity 240ms ease}
+#map .node circle:not(.hit){fill:var(--panel);stroke-width:1.4;transition:fill 150ms ease,stroke 150ms ease}
+#map .node text{fill:var(--dim);font-size:9px;text-anchor:middle;pointer-events:none;font-family:ui-monospace,Consolas,monospace}
+#map .node:hover circle:not(.hit){fill:var(--accent-soft)}
+#map .node.sel circle:not(.hit){fill:var(--accent);stroke:var(--accent)}
+#map .node.sel text{fill:var(--txt);font-weight:700}
+#map .vec{stroke-width:1.6;stroke-dasharray:5 4;animation:vecdash 1.6s linear infinite}
+#map .ahead{stroke:none}
+#map .veclab{fill:var(--dim);text-anchor:middle;font-family:ui-monospace,Consolas,monospace;opacity:.75}
+#map .selhalo{stroke-width:1.2;stroke-opacity:.5;stroke-dasharray:3 4}
+#map .ring{fill:none;stroke:var(--line);stroke-width:1;stroke-dasharray:2 6;opacity:.75}
+#map .ringlab{fill:var(--dim);opacity:.6;font-family:ui-monospace,Consolas,monospace}
+@keyframes vecdash{to{stroke-dashoffset:-18}}
+
+/* 变形滑杆 */
+.morphbody{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:16px}
+@media (max-width:900px){ .morphbody{grid-template-columns:1fr} }
+.mrow{display:grid;grid-template-columns:44px minmax(90px,1fr) 34px 56px 62px;gap:10px;align-items:center;padding:4px 0;border-bottom:1px dashed var(--line)}
+.mrow:last-child{border-bottom:0}
+.mrow .d{color:var(--dim2);font-size:11.5px}
+.mrow .n{font-weight:600;font-family:ui-monospace,Consolas,monospace;font-size:12.5px}
+.mrow input.rg{width:100%;height:18px;accent-color:var(--accent);cursor:pointer;background:transparent}
+.mrow .v{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--dim);text-align:center;font-variant-numeric:tabular-nums}
+.mrow .v.act{color:var(--accent);font-weight:700}
+.mrow .s{font-size:11px;color:var(--dim2)}
+.mres{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:12px 13px;align-self:start}
+.mres h4{margin:0 0 6px;font-size:11px;color:var(--dim2);letter-spacing:.8px;font-weight:600}
+.mres .big{font-size:16px;font-weight:650;margin:2px 0 4px;line-height:1.35}
+.mres .mono{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--dim)}
+.mres p{margin:6px 0 0;font-size:12px;color:var(--dim2);line-height:1.6}
+
+/* 练耳训练 */
+.quizbody{display:flex;flex-direction:column;gap:10px}
+.qbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.qstat{font-variant-numeric:tabular-nums;color:var(--dim);font-size:12px}
+.quiz-stats{
+  display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+  padding:6px 10px;border-radius:7px;background:var(--well);border:1px solid var(--line);
+  font-size:11.5px;color:var(--dim);font-variant-numeric:tabular-nums;
+}
+.quiz-stats:empty{display:none}
+.qfilters{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+.qfilters button{min-height:24px;font-size:11.5px;padding:2px 9px;border-radius:5px;background:transparent;border:1px solid var(--line);color:var(--dim)}
+.qfilters button.on{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent);font-weight:600}
+.qopts{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px}
+.qopt{
+  padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);
+  text-align:left;line-height:1.4;display:block;
+}
+.qopt small{display:block;color:var(--dim2);font-size:11px;margin-top:2px}
+.qopt.ok{border-color:var(--good);color:var(--good)}
+.qopt.ok small{color:var(--good);opacity:.85}
+.qopt.no{border-color:var(--bad);color:var(--bad)}
+.qopt.no small{color:var(--bad);opacity:.85}
+.qreplay{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:4px}
+
+/* ==========================================================================
+   7. PianoTeq 桌面实时钢琴演奏台 (#secStage)
+   ========================================================================== */
+.ptq-stage{
+  border:1px solid var(--ptq-line);border-radius:var(--radius);
+  background:var(--ptq-chassis);color:#e7e4de;overflow:hidden;
+}
+.ptq-rack{
+  display:grid;grid-template-columns:minmax(220px,1fr) minmax(260px,auto) minmax(220px,1fr);
+  gap:12px;align-items:center;
+  min-height:64px;padding:9px 14px;
+  background:var(--ptq-bezel);
+  border-bottom:1px solid var(--ptq-line);
+}
+@media (max-width:1180px){
+  .ptq-rack{grid-template-columns:1fr;gap:8px}
+}
+.ptq-zone{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ptq-zone.right{justify-content:flex-end}
+@media (max-width:1180px){ .ptq-zone.right{justify-content:flex-start} }
+
+.ptq-stage select,
+.ptq-stage button{
+  background:#23262b;border-color:var(--ptq-line);color:#d7d4ce;
+}
+.ptq-stage button:hover{background:#2d3138;border-color:#444a53;color:#ffffff}
+.ptq-stage button.on{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent)}
+.ptq-stage button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.ptq-stage .scrub-wrap{background:var(--ptq-well);border-color:var(--ptq-line);color:#e7e4de}
+.ptq-stage select{border:1px solid var(--ptq-line);border-radius:6px;padding:4px 7px;font-size:12px;min-height:var(--ctl-h)}
+.ptq-oct{display:inline-flex;align-items:center;gap:3px;border:1px solid var(--ptq-line);border-radius:6px;padding:1px 3px;background:var(--ptq-well)}
+.ptq-oct button{min-height:22px;padding:1px 6px;border-color:transparent;background:transparent}
+.ptq-oct b{min-width:22px;text-align:center;font-size:12px;color:var(--accent);font-variant-numeric:tabular-nums}
+
+/* 中区凹槽 OLED 实时和弦识别 HUD */
+.ptq-hud{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  background:var(--ptq-well);border:1px solid var(--ptq-line);
+  box-shadow:inset 0 2px 5px rgba(0,0,0,.55);
+  border-radius:7px;padding:6px 12px;min-width:250px;min-height:46px;
+}
+.ptq-hud-main{display:flex;align-items:baseline;gap:10px;min-width:0}
+.ptq-chord-sym{
+  font-family:ui-monospace,Consolas,monospace;font-size:21px;font-weight:700;
+  color:var(--accent);line-height:1.15;white-space:nowrap;
+}
+.ptq-chord-sym.idle{font-size:13px;font-weight:500;color:#7d7870}
+.ptq-chord-meta{
+  display:flex;flex-direction:column;font-size:11px;line-height:1.35;color:#a39e95;
+  min-width:0;overflow:hidden;text-overflow:ellipsis;
+}
+
+.ptq-led{
+  width:7px;height:7px;border-radius:50%;background:#3a3f46;flex:0 0 auto;
+  transition:background-color 120ms ease,box-shadow 120ms ease;
+}
+.ptq-led.on,.ptq-led.connected,#ptqMidiLed.connected{background:var(--good);box-shadow:0 0 6px var(--good)}
+.ptq-led.pulse,.ptq-led.flash,#ptqMidiLed.flash{background:var(--accent);box-shadow:0 0 6px var(--accent)}
+.ptq-pedal{
+  display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:5px;
+  border:1px solid var(--ptq-line);background:var(--ptq-well);font-size:11px;color:#949088;
+}
+.ptq-pedal.on{border-color:var(--warm);color:var(--warm)}
+.ptq-pedal.on .ptq-led{background:var(--warm);box-shadow:0 0 6px var(--warm)}
+
+/* 实体比例琴床 + 暗酒红织物毡条 + 立体象牙白键 / 乌木黑键 */
+.ptq-bed{
+  position:relative;background:#0e0f11;padding:0 8px 10px;
+  user-select:none;-webkit-user-select:none;touch-action:none;
+}
+.ptq-felt{
+  display:block;width:100%;height:5px;margin:0;
+  background:linear-gradient(180deg,var(--ptq-felt-hi) 0%,var(--ptq-felt) 55%,var(--ptq-felt-lo) 100%);
+  box-shadow:0 4px 10px rgba(0,0,0,.55);
+  position:relative;z-index:3;
+}
+.ptq-keyboard{
+  position:relative;width:100%;height:216px;display:block;
+  background:#111214;border-radius:0 0 6px 6px;overflow:hidden;
+}
+.ptq-keyboard[data-span="88"],.ptq-keyboard.span-88{height:168px}
+.ptq-wk{
+  position:absolute;top:0;bottom:0;
+  background:linear-gradient(180deg,var(--ptq-wk-top) 0%,var(--ptq-wk-btm) 100%);
+  border-right:1px solid #141517;
+  border-radius:0 0 5px 5px;
+  box-shadow:inset 0 -5px 0 var(--ptq-wk-lip),0 2px 4px rgba(0,0,0,.35);
+  display:flex;flex-direction:column;justify-content:flex-end;align-items:center;
+  padding-bottom:8px;cursor:pointer;z-index:1;
+  transition:background-color 60ms ease,box-shadow 60ms ease;
+}
+.ptq-wk:last-child{border-right:0}
+.ptq-wk.active{
+  background:linear-gradient(180deg,var(--ptq-wk-press) 0%,var(--ptq-wk-btm) 100%);
+  box-shadow:inset 0 -2px 0 #bfb5a2,inset 0 4px 9px rgba(0,0,0,.24);
+}
+.ptq-wk.sustained{
+  background:linear-gradient(180deg,rgba(230,169,92,.22) 0%,var(--ptq-wk-btm) 100%);
+  box-shadow:inset 0 -3px 0 var(--warm),0 2px 4px rgba(0,0,0,.35);
+}
+.ptq-bk{
+  position:absolute;top:0;height:62%;z-index:2;
+  background:linear-gradient(180deg,var(--ptq-bk-top) 0%,var(--ptq-bk-mid) 85%,var(--ptq-bk-lip) 100%);
+  border:1px solid #090a0c;border-top:0;
+  border-bottom:6px solid var(--ptq-bk-lip);
+  border-radius:0 0 4px 4px;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.14),2px 5px 8px rgba(0,0,0,.52);
+  display:flex;flex-direction:column;justify-content:flex-end;align-items:center;
+  padding-bottom:6px;cursor:pointer;
+  transition:border-bottom-width 50ms ease,box-shadow 60ms ease,background-color 60ms ease;
+}
+.ptq-bk.active{
+  background:linear-gradient(180deg,var(--ptq-bk-press) 0%,var(--ptq-bk-mid) 88%,var(--ptq-bk-lip) 100%);
+  border-bottom-width:3px;
+  box-shadow:inset 0 2px 6px rgba(0,0,0,.65),1px 2px 4px rgba(0,0,0,.45);
+}
+.ptq-bk.sustained{
+  box-shadow:inset 0 -2px 0 var(--warm),2px 5px 8px rgba(0,0,0,.52);
+}
+.ptq-wk .ptq-vel,.ptq-bk .ptq-vel{
+  position:absolute;left:0;right:0;bottom:0;height:28%;pointer-events:none;opacity:0;
+  border-radius:0 0 4px 4px;transition:opacity 70ms ease;
+}
+.ptq-wk.active .ptq-vel,.ptq-bk.active .ptq-vel{opacity:.42}
+.ptq-wk.vel-soft .ptq-vel,.ptq-bk.vel-soft .ptq-vel{background:var(--ptq-vel-soft);opacity:.42}
+.ptq-wk.vel-med .ptq-vel,.ptq-bk.vel-med .ptq-vel{background:var(--ptq-vel-med);opacity:.45}
+.ptq-wk.vel-hard .ptq-vel,.ptq-bk.vel-hard .ptq-vel{background:var(--ptq-vel-hard);opacity:.52}
+.ptq-wk.active.vel-soft{box-shadow:inset 0 -3px 0 var(--ptq-vel-soft),inset 0 4px 9px rgba(0,0,0,.24)}
+.ptq-wk.active.vel-med{box-shadow:inset 0 -3px 0 var(--ptq-vel-med),inset 0 4px 9px rgba(0,0,0,.24)}
+.ptq-wk.active.vel-hard{box-shadow:inset 0 -3px 0 var(--ptq-vel-hard),inset 0 4px 9px rgba(0,0,0,.24)}
+.ptq-bk.active.vel-soft{border-bottom-color:var(--ptq-vel-soft)}
+.ptq-bk.active.vel-med{border-bottom-color:var(--ptq-vel-med)}
+.ptq-bk.active.vel-hard{border-bottom-color:var(--ptq-vel-hard)}
+.ptq-guide-dot{
+  width:7px;height:7px;border-radius:50%;pointer-events:none;margin-bottom:4px;
+  background:var(--accent);opacity:0;
+  transition:opacity 120ms ease,background-color 120ms ease;
+}
+.ptq-wk.guide-in .ptq-guide-dot,.ptq-bk.guide-in .ptq-guide-dot{background:var(--accent);opacity:.5}
+.ptq-wk.guide-tonic .ptq-guide-dot,.ptq-bk.guide-tonic .ptq-guide-dot,.ptq-guide-dot.tonic{
+  width:9px;height:9px;background:var(--accent);opacity:1;box-shadow:0 0 0 2px rgba(92,168,230,.32);
+}
+.ptq-wk.guide-char .ptq-guide-dot,.ptq-bk.guide-char .ptq-guide-dot,.ptq-guide-dot.char{
+  background:var(--warm);opacity:1;
+}
+.ptq-key-cap,.ptq-qkey{
+  font-family:ui-monospace,Consolas,monospace;font-size:10px;font-weight:700;
+  color:#5b544b;line-height:1.1;pointer-events:none;
+}
+.ptq-qkey{opacity:0;transition:opacity var(--motion-material) var(--motion-material-easing)}
+.ptq-keyboard.show-keys .ptq-qkey{opacity:.75}
+.ptq-bk .ptq-key-cap,.ptq-bk .ptq-qkey{color:#b7b3ab;font-size:9px}
+.ptq-note-lbl,.ptq-clab{
+  font-size:9.5px;color:#7a7268;line-height:1.1;margin-top:2px;pointer-events:none;
+  font-variant-numeric:tabular-nums;
+}
+.ptq-hintbar{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+  padding:8px 14px;background:var(--ptq-bezel);border-top:1px solid var(--ptq-line);
+  font-size:11.5px;color:#949088;
+}
+
+/* ==========================================================================
+   8. 底部常驻可折叠 8-Slot 迷你进行台 Dock (#deckDock: #dockBar + #secDeck)
+   ========================================================================== */
+.deck-dock{
+  position:fixed;left:0;right:0;bottom:0;z-index:35;
+  background:var(--panel);
+  border-top:1px solid var(--line-strong);
+}
+.dock-bar{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  height:60px;min-height:60px;padding:6px 16px;
+  background:var(--panel);
+  flex-wrap:nowrap;
+}
+.dock-left,.dock-right{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;flex:0 0 auto}
+.dock-mini-slots{
+  flex:1 1 0%;min-width:200px;
+  display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:5px;
+}
+@media (max-width:860px){
+  .dock-bar{height:auto;flex-wrap:wrap;padding:8px 12px}
+  .dock-left,.dock-right{flex-wrap:wrap}
+  .dock-mini-slots{flex:1 1 100%;grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+.dock-mslot,.dock-slot{
+  height:38px;border:1px dashed var(--line);border-radius:6px;background:var(--well);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  padding:2px 4px;cursor:pointer;overflow:hidden;position:relative;
+  transition:border-color var(--motion-material) var(--motion-material-easing),
+             background-color var(--motion-material) var(--motion-material-easing);
+}
+.dock-mslot:hover,.dock-slot:hover{border-color:var(--line-strong);background:var(--panel2)}
+.dock-mslot.filled,.dock-slot.filled{border-style:solid;border-color:var(--line-strong);background:var(--panel2)}
+.dock-mslot.sel,.dock-slot.sel{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.dock-mslot.playing,.dock-slot.playing{border-color:var(--accent);background:var(--accent-soft)}
+.dock-mslot .mnum,.dock-slot .mnum{font-size:10px;color:var(--dim2);font-variant-numeric:tabular-nums}
+.dock-mslot .mch,.dock-slot .mch{font-size:11.5px;font-weight:650;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.dock-mslot .mdeg,.dock-slot .mdeg{font-size:9.5px;color:var(--dim);line-height:1.1}
+
+.metro-led{
+  width:6px;height:6px;border-radius:50%;background:var(--dim2);display:inline-block;
+  transition:background-color 80ms ease;
+}
+.metro-led.strong{background:var(--warm)}
+.metro-led.weak,.metro-led.on{background:var(--accent)}
+
+.satb-pill{
+  display:inline-flex;align-items:center;gap:4px;
+  padding:3px 8px;border-radius:5px;font-size:11px;font-weight:600;
+  border:1px solid var(--line);background:var(--panel2);color:var(--dim);
+  font-variant-numeric:tabular-nums;white-space:nowrap;
+}
+.satb-pill.ok{color:var(--good);border-color:var(--good)}
+.satb-pill.warn{color:var(--bad);border-color:var(--bad)}
+
+.dock-drawer{
+  max-height:0;overflow:hidden;
+  border-top:0 solid var(--line);
+  background:var(--bg);
+  transition:max-height var(--motion-drawer) var(--motion-curve);
+}
+.deck-dock.is-expanded .dock-drawer,
+.deck-dock .dock-drawer.on{
+  max-height:58vh;overflow-y:auto;border-top-width:1px;padding:12px 16px 16px;
+}
+.deck-dock.is-expanded #btnDockExpand .chev{transform:rotate(180deg)}
+
+/* 展开态完整 8 槽编辑矩阵与 SATB 面板 */
+.deck-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.deck-head h3{margin:0;font-size:14px;font-weight:650}
+.deck-head h3 small{font-weight:400;font-size:11.5px;color:var(--dim2);margin-left:6px}
+#deckSlots:not(:has(>.deck)),.deck{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:8px}
+@media (max-width:1100px){ #deckSlots:not(:has(>.deck)),.deck{grid-template-columns:repeat(4,minmax(0,1fr))} }
+.slot{
+  min-height:62px;border:1px dashed var(--line);border-radius:8px;background:var(--panel);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;
+  padding:6px 4px;font-size:12px;color:var(--dim2);
+  transition:border-color var(--motion-material) var(--motion-material-easing),
+             background-color var(--motion-material) var(--motion-material-easing),
+             box-shadow var(--motion-material) var(--motion-material-easing);
+}
 .slot.over{border-color:var(--accent);background:var(--accent-soft)}
-.slot.filled{border-style:solid;border-color:var(--line);color:var(--txt);cursor:grab}
+.slot.filled{border-style:solid;border-color:var(--line-strong);color:var(--txt);cursor:grab}
 .slot.filled:active{cursor:grabbing}
+.slot.sel{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.slot.playing{border-color:var(--accent);background:var(--accent-soft)}
+.slot.ex{border-style:solid;border-color:var(--accent-line);background:var(--accent-soft)}
+.slot.rest{border-style:solid;border-color:var(--line);opacity:.78}
 .slot .r{font-size:10.5px;color:var(--dim2)}
 .slot .c{font-weight:650;font-size:13px}
-.slot.playing{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+.slot .tag{font-size:10px;color:var(--dim2)}
+.slot .tag.dim{opacity:.55}
 .dragging{opacity:.4}
 
-.slot.sel{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
-.slot .tag{font-size:10px;color:var(--dim2);letter-spacing:.3px}
-.slot.rest{border-style:solid;border-color:var(--line);opacity:.78}
-.slot.rest .c{font-weight:600;color:var(--dim)}
-.deckmeter{color:var(--accent);white-space:nowrap}
-.deckoct{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:8px;padding:1px 3px}
+.deckoct{display:inline-flex;align-items:center;gap:3px;border:1px solid var(--line);border-radius:6px;padding:1px 3px;background:var(--well)}
 .deckoct b{font-size:12px;color:var(--accent);min-width:20px;text-align:center;font-variant-numeric:tabular-nums}
-.deckoct button{padding:2px 7px;line-height:1.2}
-.deckoct button:disabled{opacity:.35;cursor:default}
-.slot .tag.dim{opacity:.55}
-.satbnote{font-size:12px;color:#f0a04b;margin-left:8px}
-.deckedit{margin-top:12px;border:1px solid var(--line);border-radius:12px;background:var(--panel2);padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.deckoct button{min-height:22px;padding:1px 6px;border-color:transparent;background:transparent}
+.satbnote{font-size:12px;color:var(--warn);margin-left:6px}
+.satb-fixes{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px}
+.satb-fixes:empty{display:none}
+
+.deckedit{
+  margin-top:10px;border:1px solid var(--line);border-radius:9px;
+  background:var(--panel);padding:10px 12px;display:flex;flex-direction:column;gap:8px;
+}
 .deckedit.hidden{display:none}
 .derow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-/* 借来的和弦：编辑区只留「时值 + 删除」，来源音阶/级数这些对它没意义 */
 .deckedit .exrow{display:none}
 .deckedit.exmode .derow{display:none}
 .deckedit.exmode .exrow{display:flex}
 .deckedit .exrow b{font-weight:600;color:var(--accent)}
-.slot.ex{border-style:solid;border-color:var(--accent);background:linear-gradient(180deg,var(--accent-soft),transparent)}
-.svstaff .warn{fill:var(--bad);stroke:none}
-.delab{font-size:11.5px;color:var(--dim2);min-width:52px}
-.desel{background:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:5px 8px;font-size:12px;max-width:260px}
-.deseg{display:inline-flex;gap:5px;flex-wrap:wrap}
-.deseg button{border:1px solid var(--line);background:var(--panel);color:var(--dim);border-radius:8px;padding:4px 9px;font-size:12px;cursor:pointer}
-.deseg button:hover{border-color:var(--accent);color:var(--txt)}
-.deseg button.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:650}
-.deprev{margin-left:auto;font-size:12.5px;color:var(--txt)}
-.deprev .dim2{color:var(--dim2);margin-left:8px;font-family:ui-monospace,Consolas,monospace;font-size:11.5px}
-.chiprow{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
-.chip{border:1px solid var(--line);background:var(--panel);border-radius:9px;padding:5px 10px;font-size:12px;cursor:grab}
-.chip:hover{border-color:var(--accent)}
+.delab{font-size:11.5px;color:var(--dim2);min-width:48px}
+.desel{background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:12px;max-width:240px;min-height:var(--ctl-h)}
+.deseg{display:inline-flex;gap:4px;flex-wrap:wrap}
+.deseg button{min-height:24px;border:1px solid var(--line);background:var(--panel2);color:var(--dim);border-radius:5px;padding:2px 8px;font-size:11.5px}
+.deseg button:hover{border-color:var(--line-strong);color:var(--txt)}
+.deseg button.on{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent);font-weight:600}
+.deprev{margin-left:auto;font-size:12px;color:var(--txt);font-variant-numeric:tabular-nums}
+.deprev .dim2{color:var(--dim2);margin-left:8px;font-family:ui-monospace,Consolas,monospace;font-size:11px}
+
+.chiprow{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.chip{border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:4px 9px;font-size:12px;cursor:grab}
+.chip:hover{border-color:var(--accent-line);background:var(--panel2)}
 .chip b{font-weight:650}
-.chip span{color:var(--dim2);margin-left:5px;font-size:11px}
-.quizbody{display:flex;flex-direction:column;gap:10px}
-.qopts{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px}
-.qopt{padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel2);text-align:left;line-height:1.4}
-.qopt small{display:block;color:var(--dim2);font-size:11px;margin-top:2px}
-.qopt.ok{border-color:var(--good);color:var(--good)}
-.qopt.ok small{color:var(--good);opacity:.8}
-.qopt.no{border-color:var(--bad);color:var(--bad)}
-.qopt.no small{color:var(--bad);opacity:.8}
-.qbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.qstat{font-variant-numeric:tabular-nums;color:var(--dim);font-size:12.5px}
+.chip span{color:var(--dim2);margin-left:4px;font-size:11px}
+.deckstaffbar{display:flex;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap}
+.deckstaffbar .seg{margin-left:auto}
 
-footer{padding:8px 22px 28px;color:var(--dim2);font-size:11.5px;line-height:1.8}
-footer code{color:var(--dim);font-family:ui-monospace,Consolas,monospace}
-
-dialog{border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--txt);max-width:640px;padding:0;box-shadow:var(--shadow)}
-dialog::backdrop{background:rgba(0,0,0,.55)}
-.dlgbody{padding:20px 22px 8px}
-.dlgbody h3{margin:0 0 12px;font-size:16px}
-.dlgbody ol{margin:0;padding-left:20px;color:var(--dim);font-size:13px;line-height:1.85}
+/* ==========================================================================
+   9. 弹窗（数据说明 #dlg / 设置 #setDlg / 统一导出 #exportDlg）与页脚
+   ========================================================================== */
+dialog{
+  border:1px solid var(--line-strong);border-radius:12px;
+  background:var(--panel);color:var(--txt);
+  max-width:620px;width:min(94vw,620px);max-height:calc(100vh - 28px);
+  overflow:auto;padding:0;box-shadow:var(--shadow);
+}
+dialog::backdrop{background:rgba(0,0,0,.58)}
+.dlgbody{padding:18px 20px 8px}
+.dlgbody h3{margin:0 0 12px;font-size:15.5px;font-weight:650;display:flex;align-items:center;gap:8px}
+.dlgbody ol{margin:0;padding-left:20px;color:var(--dim);font-size:13px;line-height:1.8}
 .dlgbody ol b{color:var(--txt)}
-.dlgfoot{display:flex;justify-content:flex-end;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 22px 18px}
-.dlgfoot button{flex:0 0 auto;white-space:nowrap}
-.credit{flex:1 1 160px;min-width:0;font-size:11px;line-height:1.5;color:var(--dim2);letter-spacing:.2px}
+.dlgfoot{
+  display:flex;justify-content:flex-end;align-items:center;gap:10px;flex-wrap:wrap;
+  padding:12px 20px 16px;border-top:1px solid var(--line);
+}
+.dlgfoot button{flex:0 0 auto}
+.credit{flex:1 1 160px;min-width:0;font-size:11px;line-height:1.5;color:var(--dim2)}
 
-/* 设置面板 */
 #setDlg{max-width:560px}
-.dlgtitle{display:flex;align-items:center;gap:10px}
-.dlgtitle .dlgmark{width:38px;height:38px;border-radius:10px;box-shadow:0 0 0 1px rgba(255,255,255,.12)}
-.setsec{padding:2px 0 10px;border-bottom:1px solid var(--line);margin-bottom:10px}
+.dlgtitle .dlgmark{width:32px;height:32px;border-radius:8px;border:1px solid var(--line)}
+.setsec{padding:11px 0 9px;border-bottom:1px solid var(--line);margin:0}
+.setsec:first-of-type{padding-top:2px}
 .setsec:last-of-type{border-bottom:0}
-.sethead{font-size:11px;letter-spacing:1.5px;color:var(--dim2);text-transform:uppercase;margin:6px 0 8px}
-.setrow{display:flex;align-items:center;gap:12px;padding:5px 0;min-height:32px}
-.setlab{flex:0 0 74px;font-size:12.5px;color:var(--dim);letter-spacing:.3px}
-.setrow .seg{display:flex;gap:6px;flex-wrap:wrap}
-.setrow .seg button{font-size:12px;padding:4px 10px;border-radius:8px;background:transparent}
-.setrow .seg button.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:650}
-.setrow select{font-size:12.5px;padding:4px 8px;background:var(--panel2);border:1px solid var(--line);border-radius:8px}
-.setrow .num{width:72px;font-size:13px;padding:4px 8px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;
-  font-variant-numeric:tabular-nums;text-align:right}
-.setrow .unit{font-size:12px;color:var(--dim2);margin-left:-6px}
+.sethead{font-size:11px;font-weight:600;letter-spacing:1.2px;color:var(--dim2);text-transform:uppercase;margin:2px 0 8px}
+.setrow{display:flex;align-items:center;gap:10px;padding:4px 0;min-height:30px;flex-wrap:wrap}
+.setlab{flex:0 0 74px;font-size:12.5px;color:var(--dim)}
 .setrow .mini{display:flex;gap:5px}
-.setrow .mini button{font-size:11.5px;padding:3px 8px}
-.setrow .sw{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--dim);cursor:pointer}
-.setrow .sw input{width:16px;height:16px;accent-color:var(--accent);cursor:pointer}
+.setrow .mini button{min-height:24px;font-size:11.5px;padding:2px 8px}
+.setrow .sw{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:var(--dim);cursor:pointer}
+.setrow .sw input{width:15px;height:15px;accent-color:var(--accent);cursor:pointer}
 .swatches{display:flex;gap:8px}
-.swatches button{width:26px;height:26px;border-radius:50%;padding:0;border:2px solid var(--line);cursor:pointer;position:relative}
+.swatches button{width:26px;height:26px;min-height:26px;min-width:26px;border-radius:50%;padding:0;border:2px solid var(--line)}
 .swatches button.on{border-color:var(--txt);box-shadow:0 0 0 2px var(--panel),0 0 0 4px var(--accent)}
-.sethint{margin:2px 0 0;font-size:11.5px;color:var(--dim2);line-height:1.6}
+.sethint{margin:3px 0 0;font-size:11.5px;color:var(--dim2);line-height:1.6}
 .setver{font-size:12px;color:var(--dim2);font-variant-numeric:tabular-nums}
-.setsec{margin:16px 0 0;padding-top:14px;border-top:1px solid var(--accent-line)}
-.setsec-h{font-size:12px;font-weight:600;letter-spacing:.12em;color:var(--dim2);margin:0 0 6px}
-.setbtns{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 0}
-.setbtns .ghost.danger{color:#e0757a;border-color:rgba(224,117,122,.4)}
-.sitefoot .sf-ver{font-variant-numeric:tabular-nums;opacity:.8}
-.timbredesc{margin:2px 0 0 86px;font-size:11.5px;color:var(--dim2);min-height:16px}
+.setbtns{display:flex;flex-wrap:wrap;gap:7px;margin:8px 0 0}
+.setbtns .ghost.danger{color:var(--bad);border-color:var(--bad)}
+.timbredesc{margin:2px 0 0 84px;font-size:11.5px;color:var(--dim2);min-height:16px}
 
-/* 中国五声：旋宫 + 偏音（只在五声出现） */
-.pentaopts{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin:8px 0 2px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--panel2)}
-.pentaopts .pgrp{display:flex;align-items:center;gap:5px}
-.pentaopts .plab{font-size:11.5px;color:var(--dim2);letter-spacing:.5px;margin-right:2px}
-.pentaopts button{font:inherit;font-size:12px;padding:3px 9px;border-radius:7px;border:1px solid var(--line);background:var(--panel);color:var(--dim2);cursor:pointer;transition:.12s}
-.pentaopts button:hover{color:var(--txt)}
-.pentaopts button.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:600}
-/* 加偏音后五度叠置不可用：留在原位但点不动，别让它消失得莫名其妙 */
-.pentaopts button:disabled{opacity:.4;cursor:not-allowed}
-.pentaopts button:disabled:hover{color:var(--dim2)}
+/* 统一导出弹窗网格 */
+.exp-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-bottom:10px}
+.exp-card{border:1px solid var(--line);border-radius:8px;background:var(--panel2);padding:10px 12px}
+.exp-card h4{margin:0 0 8px;font-size:12px;font-weight:650;color:var(--txt);display:flex;align-items:center;gap:6px}
+.exp-btns{display:flex;flex-wrap:wrap;gap:6px}
+.exp-midi-sec{border:1px solid var(--line);border-radius:8px;background:var(--panel2);padding:10px 12px;margin-top:8px}
+.exp-midi-sec .phead{margin-bottom:8px}
 
-/* 焦点可见：键盘用户要能看到自己在哪个控件上（放在最后，盖过各处 outline:none） */
+.sitefoot{
+  display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;justify-content:center;
+  padding:12px 18px 18px;font-size:11px;color:var(--dim2);
+}
+.sitefoot .sf-name{color:var(--dim);font-weight:600}
+.sitefoot .sf-name i{font-style:normal;font-weight:400;color:var(--dim2)}
+.sitefoot b{font-weight:600;color:var(--dim)}
+.sitefoot .sf-sep{opacity:.45}
+.sitefoot .sf-ver{font-variant-numeric:tabular-nums;opacity:.85}
+
+/* 可点音乐控件禁误选文本 */
+.note,.row,.cell,.card,.bch,.nr,.slot,.dock-mslot,.chip,.qopt,.ptq-bed{
+  user-select:none;-webkit-user-select:none;
+}
+
+/* ==========================================================================
+   10. 响应式防溢出、打印与 Reduced Motion、4 轨焦点环
+   ========================================================================== */
+@media (max-width:680px){
+  .strip{overflow-x:auto;grid-template-columns:repeat(13,minmax(36px,1fr));padding-bottom:4px}
+  .mrow{grid-template-columns:36px minmax(72px,1fr) 28px 46px 50px;gap:6px}
+  .tonic-anchor{display:none}
+}
+@media (max-width:480px){
+  .mrow{grid-template-columns:32px minmax(64px,1fr) 24px 40px;gap:6px}
+  .mrow .s{display:none}
+}
+
+@media print{
+  html[data-theme],html[data-theme][data-accent]{
+    --bg:#fff;--panel:#fff;--panel2:#fff;--raised:#fff;--well:#fff;--line:#c9ced8;--line-strong:#aeb6c4;
+    --txt:#14171c;--dim:#3f4550;--dim2:#5c636f;--accent:#1d5fa3;--accent-soft:rgba(29,95,163,.08);
+    --accent-line:rgba(29,95,163,.40);--warm:#8a4a00;--good:#14603a;--bad:#8f2015;--warn:#8a4a00;
+    --ch-maj:#7a4800;--ch-maj-line:rgba(122,72,0,.40);--ch-dom:#8f3a00;--ch-dom-line:rgba(143,58,0,.40);
+    --ch-min:#1f647a;--ch-min-line:rgba(31,100,122,.40);--shadow:none;
+  }
+  body{background:#fff;color:#14171c}
+  .chrome,aside.lib,#deckDock,#secMap,#secMorph,#secQuiz,#secStage,#secCmp,
+  .expseg,.deckstaffbar,.actions,.tonedrawer,.tunerow,.instbox,.staffbar .seg,.pentaopts,.hint{display:none!important}
+  body:not([data-view="scale"]) .detail>:not(section){display:block}
+  .wrap{display:block!important;padding:0;gap:0}
+  .detail{padding:0}
+  .staffbox{border:0;background:#fff}
+  .card,.badge,.staffbox,.nearlist{break-inside:avoid}
+  .cards{grid-template-columns:repeat(4,1fr)}
+  @page{margin:14mm 12mm}
+}
+
+@media (prefers-reduced-motion:reduce){
+  :root,html[data-theme]{
+    --motion-material:0ms;
+    --motion-drawer:0ms;
+    --motion-theme:0ms;
+  }
+  *,*::before,*::after{
+    transition-duration:.01ms!important;
+    animation-duration:.01ms!important;
+    animation-iteration-count:1!important;
+  }
+  #map .vec{animation:none}
+}
+
+/* 4 轨焦点可见（放最后盖过内部 outline:none） */
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .libhead input:focus-visible,.libhead select:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-.list:focus-visible{outline:2px solid var(--accent-line);outline-offset:-2px}
+.list:focus-visible,.dock-drawer:focus-visible{outline:2px solid var(--accent-line);outline-offset:-2px}
 </style>
 </head>
 <body data-view="scale">
 
 <div class="chrome">
-<header class="top">
-  <div class="brand"><img class="mark" src="assets/icon-mark.png" alt="">幻歌鸟调色盘<span class="sub" id="brandSub"></span></div>
-  <div class="tools">
-    <button class="ghost libtoggle" id="btnLib" aria-controls="libPanel" aria-expanded="false">目录</button>
-    <button class="ghost" data-mod="scale">音阶</button>
-    <button class="ghost" data-mod="compare">对比</button>
-    <button class="ghost" data-mod="map">地图</button>
-    <button class="ghost" data-mod="morph">变形</button>
-    <button class="ghost" data-mod="deck">进行台</button>
-    <button class="ghost" data-mod="quiz">测验</button>
-    <button class="ghost" data-mod="midi">MIDI</button>
-    <button class="ghost" id="btnDoc">数据说明</button>
-    <button class="ghost" id="btnSet">设置</button>
-    <button class="ghost" id="btnTheme">浅色</button>
-  </div>
-</header>
+  <header class="top">
+    <div class="brand-grp">
+      <button class="ghost libtoggle" id="btnLib" aria-controls="libPanel" aria-expanded="false" title="打开音阶目录">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="2.5" y1="4.5" x2="13.5" y2="4.5"/><line x1="2.5" y1="8" x2="13.5" y2="8"/><line x1="2.5" y1="11.5" x2="13.5" y2="11.5"/></svg>
+        目录
+      </button>
+      <div class="brand">
+        <svg class="brand-glyph" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M6.5 3.5v5.5a3.5 3.5 0 0 0 7 0V3.5"/>
+          <line x1="10" y1="12.5" x2="10" y2="17"/>
+          <path d="M3 10.5a7 7 0 0 0 14 0" opacity=".45"/>
+        </svg>
+        幻歌鸟调色盘<span class="sub" id="brandSub"></span>
+      </div>
+    </div>
 
-<section class="tonic">
-  <label>主音</label>
-  <div class="notes" id="tonicBar"></div>
-</section>
+    <nav class="navtrack" role="navigation" aria-label="功能模块">
+      <button class="ghost on" data-mod="scale" title="选音阶、看谱面与和弦（Alt+1）">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="2.5" y1="12.5" x2="5.5" y2="12.5"/><line x1="5.5" y1="9.5" x2="8.5" y2="9.5"/><line x1="8.5" y1="6.5" x2="11.5" y2="6.5"/><line x1="11.5" y1="3.5" x2="13.5" y2="3.5"/><circle cx="4" cy="12.5" r="0.9"/><circle cx="7" cy="9.5" r="0.9"/><circle cx="10" cy="6.5" r="0.9"/><circle cx="12.5" cy="3.5" r="0.9"/></svg>
+        音阶探索
+      </button>
+      <button class="ghost" data-mod="compare" title="A / B 两个音阶并排比较（Alt+2）">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="5" height="10" rx="1"/><rect x="9" y="3" width="5" height="10" rx="1"/></svg>
+        调式对比
+      </button>
+      <button class="ghost" data-mod="morph" title="把某一级升降半音，看它变成谁（Alt+3）">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4.5" cy="8" r="2.2"/><rect x="9.5" y="5.8" width="4.4" height="4.4" rx="0.8"/><path d="M6.5 4.2a4.5 4.5 0 0 1 3 0"/><path d="M9.5 11.8a4.5 4.5 0 0 1-3 0"/></svg>
+        实时变形
+      </button>
+      <button class="ghost" data-mod="map" title="调式星图：拖动、滚轮缩放、双击回中（Alt+4）">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4" cy="11.5" r="1.8"/><circle cx="8" cy="4.2" r="1.8"/><circle cx="12.2" cy="10.8" r="1.8"/><line x1="5.1" y1="9.9" x2="7.1" y2="5.8"/><line x1="9.1" y1="5.8" x2="11.2" y2="9.2"/><line x1="5.8" y1="11.3" x2="10.4" y2="11"/></svg>
+        调式星图
+      </button>
+      <button class="ghost" data-mod="quiz" title="听一段，选出调式（Alt+5）">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M6.2 6.2a1.9 1.9 0 0 1 3.5 1c0 1.2-1.7 1.4-1.7 2.4"/><line x1="8" y1="11.8" x2="8.01" y2="11.8"/></svg>
+        练耳训练
+      </button>
+      <button class="ghost" data-mod="stage" title="PianoTeq 风格桌面实时钢琴演奏台（Alt+6）">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><line x1="6" y1="3" x2="6" y2="13"/><line x1="10" y1="3" x2="10" y2="13"/><path d="M5 3v5h2V3M9 3v5h2V3" fill="currentColor" stroke="none"/></svg>
+        钢琴演奏台
+      </button>
+    </nav>
+
+    <div class="utiltrack">
+      <button id="btnExport" title="统一导出：MusicXML / MIDI / SVG / PNG / 链接">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v7.5"/><polyline points="5 5.5 8 2.5 11 5.5"/><path d="M3 10.5v2a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-2"/></svg>
+        导出
+      </button>
+      <button id="btnMidiStatus" title="WebMIDI 硬件端口状态">
+        <span class="midi-dot" id="midiDot" aria-hidden="true"></span>
+        MIDI
+      </button>
+      <button id="btnDoc" title="查看音阶数据说明">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><line x1="8" y1="7.4" x2="8" y2="11.2"/><line x1="8" y1="5" x2="8.01" y2="5"/></svg>
+        说明
+      </button>
+      <button id="btnSet" title="声音、主题与数据设置">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 2.2v1.4M8 12.4v1.4M2.2 8h1.4M12.4 8h1.4M3.9 3.9l1 1M11.1 11.1l1 1M12.1 3.9l-1 1M4.9 11.1l-1 1"/></svg>
+        设置
+      </button>
+      <button id="btnTheme" title="切换工作室主题（墨岩 / 青石 / 炭黑 / 暖纸）">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.8 9.8A5.2 5.2 0 1 1 6.2 3.2a4.2 4.2 0 0 0 6.6 6.6z"/></svg>
+        墨岩
+      </button>
+    </div>
+  </header>
+
+  <section class="tonic" aria-label="主音选择">
+    <div class="tonic-left">
+      <label>主音</label>
+      <div class="notes" id="tonicBar"></div>
+    </div>
+    <div class="tonic-anchor" id="tonicAnchor"></div>
+  </section>
 </div>
 
 <div class="wrap">
-  <aside class="lib" id="libPanel">
+  <aside class="lib" id="libPanel" aria-label="音阶库">
+    <div class="libtop">
+      <span class="libtitle">音阶库 · 60 条语汇</span>
+      <button id="btnLibCollapse" class="icon-only" title="收起 / 展开音阶库" aria-label="收起或展开音阶库">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="10 4 6 8 10 12"/></svg>
+      </button>
+    </div>
+    <div class="lib-rail-label" title="点击展开音阶库">音阶库</div>
     <div class="libhead">
-      <input id="search" placeholder="搜索：dorian / 多利亚 / 凯尔特">
-      <select id="sortSel">
+      <input id="search" type="search" placeholder="搜索：dorian / 多利亚 / 凯尔特" aria-label="搜索音阶">
+      <input id="q" type="search" hidden aria-hidden="true">
+      <select id="sortSel" aria-label="排序方式">
         <option value="rank">亮度序</option>
         <option value="color">按色彩</option>
         <option value="parent">按来源</option>
@@ -526,70 +1473,132 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
         <option value="dist">按距离</option>
       </select>
     </div>
-    <div class="list" id="list"></div>
+    <div class="begfilters" id="begFilters" role="group" aria-label="初学者快捷分组">
+      <button type="button" class="on" data-beg="all">全部 60</button>
+      <button type="button" data-beg="church">教会七调式</button>
+      <button type="button" data-beg="penta">民族五声·七声</button>
+      <button type="button" data-beg="jazz">爵士与布鲁斯</button>
+      <button type="button" data-beg="exotic">异域与对称</button>
+    </div>
+    <div class="famfilters" id="famFilters"></div>
+    <div class="list" id="list" tabindex="0"></div>
+    <div class="cmpquick" id="cmpQuickBar"></div>
   </aside>
   <div class="libscrim" id="libScrim"></div>
 
   <main class="detail">
+    <!-- L1: 标题、性格胶囊、直觉听感导语、主操作条与调音抽屉 -->
     <div class="mhead">
       <h2 id="mTitle"></h2>
       <div class="badges" id="mBadges"></div>
-      <div class="pentaopts hidden" id="pentaOpts"></div>
     </div>
     <div class="aboutline" id="mNote"></div>
+    <div class="mmeta" id="mMeta"></div>
 
-    <div class="staffbox">
+    <div class="actions">
+      <button class="primary" id="btnScale" title="播放当前音阶（空格）">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="4.5 3 13 8 4.5 13 4.5 3"/></svg>
+        播放音阶
+      </button>
+      <button id="btnProg">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="4.5 3 13 8 4.5 13 4.5 3"/></svg>
+        播放七个和弦
+      </button>
+      <button id="btnTonic">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="4.5 3 13 8 4.5 13 4.5 3"/></svg>
+        主和弦
+      </button>
+      <button id="btnDrone" title="在主音上垫一个持续音，听音阶时不容易跑调">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="2.5 6.2 5.5 6.2 9 3.5 9 12.5 5.5 9.8 2.5 9.8"/><path d="M11.2 5.8a3.2 3.2 0 0 1 0 4.4"/></svg>
+        持续主音
+      </button>
+      <label class="chk"><input type="checkbox" id="arp"> 分解弹奏</label>
+    </div>
+
+    <details class="tonedrawer" id="toneDrawer">
+      <summary id="toneSummary">
+        <span>调音与律制 · 440 Hz · 十二平均律</span>
+        <svg class="ico chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 4 10 8 6 12"/></svg>
+      </summary>
+      <div class="tunerow" id="tunerow">
+        <span class="tgroup">八度
+          <button class="ghost tbtn" id="octDown" title="整体降八度">−</button>
+          <b id="octLbl">0</b>
+          <button class="ghost tbtn" id="octUp" title="整体升八度">+</button>
+          <span class="tnote" id="octNote"></span>
+        </span>
+        <span class="tgroup">A4
+          <span class="scrub-wrap">
+            <input class="scrub-num" id="a4In" type="number" min="400" max="480" step="0.1" value="440" title="参考音 A4 频率（上下拖动可微调）">
+            <span class="scrub-unit">Hz</span>
+          </span>
+        </span>
+        <span class="tgroup">
+          <button class="ghost tbtn" data-a4="432">432</button>
+          <button class="ghost tbtn" data-a4="440">440</button>
+          <button class="ghost tbtn" data-a4="442">442</button>
+          <button class="ghost tbtn" data-a4="444">444</button>
+        </span>
+        <span class="tgroup">律制
+          <span class="seg tunseg" id="segTuning">
+            <button class="ghost on" data-tuning="et" title="十二平均律：钢琴、DAW 的默认">平均律</button>
+            <button class="ghost" data-tuning="just" title="纯律：以主音为参照，三度比平均律低 14 音分">纯律</button>
+          </span>
+        </span>
+      </div>
+      <div class="freqline" id="freqLine"></div>
+    </details>
+    <div class="charline" id="charLine"></div>
+
+    <!-- L2: 响应式主五线谱 -->
+    <div class="staffbox" id="staffbox">
       <div class="staffbar">
         <span class="striplabel" id="staffKey"></span>
-        <span class="seg">
+        <span class="seg" id="segStaff">
           <button class="ghost on" id="btnStaffScale">音阶</button>
-          <button class="ghost" id="btnStaffChords">七个和弦</button>
+          <button class="ghost" id="btnStaffChords">各级和弦</button>
         </span>
-        <span class="seg expseg"><button class="ghost" data-exp="staff" data-kind="svg" title="导出为 SVG（矢量，可在 Illustrator / Inkscape 里改）">SVG</button><button class="ghost" data-exp="staff" data-kind="png" title="导出为 PNG（位图，发到别处也不会缺字体）">PNG</button></span>
+        <span class="seg expseg">
+          <button class="ghost" data-exp="staff" data-kind="svg" title="导出为 SVG 矢量谱">SVG</button>
+          <button class="ghost" data-exp="staff" data-kind="png" title="导出为 PNG 图片">PNG</button>
+        </span>
       </div>
       <div class="staffwrap"><svg id="staff" class="svstaff" xmlns="http://www.w3.org/2000/svg"></svg></div>
     </div>
 
-    <div class="striplabel" id="stripLabel">半音槽位（点一下发声）</div>
-    <div class="strip" id="strip"></div>
-
-    <div class="actions">
-      <button id="btnScale">▶ 播放音阶</button>
-      <button id="btnProg">▶ 播放七个和弦</button>
-      <button id="btnTonic">▶ 主和弦</button>
-      <label class="chk"><input type="checkbox" id="arp"> 分解</label>
-    </div>
-
-    <div class="tunerow">
-      <span class="tgroup">八度
-        <button class="ghost tbtn" id="octDown" title="整体降八度">−</button>
-        <b id="octLbl">0</b>
-        <button class="ghost tbtn" id="octUp" title="整体升八度">+</button>
-        <span class="tnote" id="octNote"></span>
-      </span>
-      <span class="tgroup">A4
-        <input id="a4In" type="number" min="400" max="480" step="0.1" value="440" title="参考音 A4 频率">
-        <span class="tnote">Hz</span>
-      </span>
-      <span class="tgroup">
-        <button class="ghost tbtn" data-a4="432">432</button>
-        <button class="ghost tbtn" data-a4="440">440</button>
-        <button class="ghost tbtn" data-a4="442">442</button>
-        <button class="ghost tbtn" data-a4="444">444</button>
-      </span>
-      <span class="tgroup">
-        <button class="ghost tbtn" id="btnDrone" title="在主音上垫一个持续音，听音阶时不容易跑调">持续主音</button>
-      </span>
-      <span class="tgroup">律制
-        <span class="seg tunseg">
-          <button class="ghost on" data-tuning="et" title="十二平均律：钢琴、DAW 的默认">平均律</button>
-          <button class="ghost" data-tuning="just" title="纯律：以主音为参照，三度比平均律低 14 音分">纯律</button>
+    <!-- L3: 三视图双向乐器条 (#instBox: 钢琴 / 吉他 / 半音条) -->
+    <div class="instbox" id="instBox">
+      <div class="instbar">
+        <span class="seg" id="segInst" role="tablist" aria-label="乐器视图">
+          <button class="ghost on" data-inst="piano" role="tab" aria-selected="true">
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><line x1="6" y1="3" x2="6" y2="13"/><line x1="10" y1="3" x2="10" y2="13"/><path d="M5 3v5h2V3M9 3v5h2V3" fill="currentColor" stroke="none"/></svg>
+            钢琴键盘
+          </button>
+          <button class="ghost" data-inst="guitar" role="tab" aria-selected="false">
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="12" height="8" rx="1.2"/><line x1="5" y1="4" x2="5" y2="12"/><line x1="8.5" y1="4" x2="8.5" y2="12"/><line x1="11.5" y1="4" x2="11.5" y2="12"/><line x1="2" y1="6.7" x2="14" y2="6.7"/><line x1="2" y1="9.3" x2="14" y2="9.3"/></svg>
+            吉他指板
+          </button>
+          <button class="ghost" data-inst="strip" role="tab" aria-selected="false">
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="12" height="8" rx="1.5"/><line x1="5" y1="4" x2="5" y2="12"/><line x1="8" y1="4" x2="8" y2="12"/><line x1="11" y1="4" x2="11" y2="12"/></svg>
+            半音音级条
+          </button>
         </span>
-      </span>
+        <span class="inst-legend" id="stripLabel">
+          <span><i style="background:var(--accent)"></i>主音</span>
+          <span><i style="background:var(--warm)"></i>特征音</span>
+          <span>悬停或点击与五线谱同步发声</span>
+        </span>
+      </div>
+      <div class="inst-mount" id="instMount"></div>
+      <div class="strip hidden" id="strip"></div>
     </div>
-    <div class="freqline" id="freqLine"></div>
-    <div class="charline" id="charLine"></div>
 
+    <!-- L4: 中国五声三七声预设条 -->
+    <div class="pentaopts hidden" id="pentaOpts">
+      <div class="pgrp" id="pentaPresets"></div>
+    </div>
+
+    <!-- L5: 本位和弦卡 + 选中和弦谱 -->
     <div class="cardshead">
       <span id="cardsTitle">七个和弦 · 在音阶内叠三度</span>
       <span class="seg vseg">
@@ -604,14 +1613,21 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
         <span class="striplabel" id="chordStaffKey">选中和弦</span>
         <div class="csctl">
           <div class="seg" id="segSpread">
-            <button class="ghost on" data-spread="close">密集</button><button class="ghost" data-spread="open">开放</button>
+            <button class="ghost on" data-spread="close">密集</button>
+            <button class="ghost" data-spread="open">开放</button>
           </div>
           <div class="seg" id="segInv">
-            <button class="ghost on" data-inv="0">原位</button><button class="ghost" data-inv="1">一转</button><button class="ghost" data-inv="2">二转</button><button class="ghost" data-inv="3">三转</button>
+            <button class="ghost on" data-inv="0">原位</button>
+            <button class="ghost" data-inv="1">一转</button>
+            <button class="ghost" data-inv="2">二转</button>
+            <button class="ghost" data-inv="3">三转</button>
           </div>
         </div>
         <span class="hint2" id="chordStaffHint">点上面的和弦卡试听，这里同步画出它的谱面</span>
-        <span class="seg expseg"><button class="ghost" data-exp="chord" data-kind="svg" title="导出为 SVG（矢量，可在 Illustrator / Inkscape 里改）">SVG</button><button class="ghost" data-exp="chord" data-kind="png" title="导出为 PNG（位图，发到别处也不会缺字体）">PNG</button></span>
+        <span class="seg expseg">
+          <button class="ghost" data-exp="chord" data-kind="svg" title="导出和弦 SVG">SVG</button>
+          <button class="ghost" data-exp="chord" data-kind="png" title="导出和弦 PNG">PNG</button>
+        </span>
       </div>
       <div class="staffwrap"><svg id="chordStaff" class="svstaff" xmlns="http://www.w3.org/2000/svg"></svg></div>
     </div>
@@ -621,198 +1637,438 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
       <div class="nearlist" id="nearList"></div>
     </div>
 
-    <section class="borrowsec">
-      <div class="cardshead">
-        <span>借来的和弦</span>
-        <span class="hint2" id="borrowHint">本音阶的七个和弦之外，写作时最常借的两种</span>
+    <!-- L6: 七标签高阶和声与负和声工作台 -->
+    <section class="borrowsec" aria-label="高阶和声与借用和弦">
+      <div class="cardshead" style="margin-top:0">
+        <span>高阶和声与借用和弦</span>
+        <span class="hint2" id="borrowHint">七大常用色彩与替代和声，点卡片试听，点右上 + 送入底部进行台</span>
       </div>
+      <div class="harm-tabs" id="harmTabs" role="tablist">
+        <button type="button" class="on" data-hcat="borrowed" role="tab">平行调借用</button>
+        <button type="button" data-hcat="secondary" role="tab">副属 V7/x</button>
+        <button type="button" data-hcat="secDim" role="tab">副导七 vii°7</button>
+        <button type="button" data-hcat="tritoneSub" role="tab">三全音代理 SubV7</button>
+        <button type="button" data-hcat="neapolitanAug6" role="tab">那不勒斯与增六</button>
+        <button type="button" data-hcat="modalInterchange" role="tab">调式互借</button>
+        <button type="button" data-hcat="negative" role="tab">负和声镜像</button>
+      </div>
+      <div class="neg-axis hidden" id="negAxis"></div>
       <div class="borrowrow">
         <div class="borrowgroup">
-          <div class="bghead"><b id="borrowFromTitle">同主音小调</b><i>平行调借用</i></div>
+          <div class="bghead"><b id="borrowFromTitle">同主音小调</b><i>当前分类</i></div>
           <div class="bgrid" id="borrowGrid"></div>
         </div>
-        <div class="borrowgroup">
+        <div class="borrowgroup" id="secondGroup">
           <div class="bghead"><b>副属和弦</b><i>V7 / 级数</i></div>
           <div class="bgrid" id="secondGrid"></div>
         </div>
       </div>
     </section>
-<section class="cmp" id="secCmp">
-  <div class="cmphead">
-    <div class="striplabel" style="margin:0">A / B 对比</div>
-    <div class="cmpsel">
-      <select id="selA"></select>
-      <span>vs</span>
-      <select id="selB"></select>
-      <button id="btnAB">▶ 试听差异</button>
-    </div>
-  </div>
-  <div class="cmpbody" id="cmpBody"></div>
-</section>
 
-<section class="panel" id="secMap">
-  <div class="phead">
-    <h3>调式地图 <small>亮线相连 = 只差一个音；点节点切换</small></h3>
-    <div class="legend" id="mapLegend"></div>
-  </div>
-  <svg id="map" viewBox="0 0 920 540" preserveAspectRatio="xMidYMid meet"></svg>
-  <p class="hint">亮线 = 两者只差一个音（距离 2），暗线 = 差两个音以内。挨在一起、线又亮的，就是最容易互相替代的两条调式。节点位置由「半音差异 + 三全音差 + 主和弦性质差」自动排布，每次打开都一样。<b>滚轮缩放 · 按住拖动平移 · 双击回到当前调式。</b></p>
-</section>
+    <!-- 模块：调式对比 -->
+    <section class="cmp" id="secCmp">
+      <div id="secCompare">
+        <div class="cmphead">
+          <div class="striplabel">A / B 调式对比</div>
+          <div class="cmpsel">
+            <select id="selA" aria-label="音阶 A"></select>
+            <span>vs</span>
+            <select id="selB" aria-label="音阶 B"></select>
+            <button id="btnAB">
+              <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="4.5 3 13 8 4.5 13 4.5 3"/></svg>
+              试听差异
+            </button>
+          </div>
+        </div>
+        <div class="cmpbody" id="cmpBody"></div>
+      </div>
+    </section>
 
-<section class="panel" id="secMorph">
-  <div class="phead">
-    <h3>变形滑杆 <small>把某一级升降半音，看它变成谁</small></h3>
-    <button class="ghost" id="btnMorphReset">还原</button>
-  </div>
-  <div class="morphbody">
-    <div id="morphRows"></div>
-    <div class="mres" id="morphRes"></div>
-  </div>
-</section>
+    <!-- 模块：调式星图 -->
+    <section class="panel" id="secMap">
+      <div class="phead">
+        <h3>调式星图 <small>亮线相连 = 只差一个音；点节点切换或规划转调路径</small></h3>
+        <div class="maptools">
+          <div class="seg" id="segMapColor" aria-label="星图着色维度">
+            <button class="ghost on" data-mcol="family">按来源</button>
+            <button class="ghost" data-mcol="brightness">按亮度</button>
+            <button class="ghost" data-mcol="tension">按张力</button>
+          </div>
+          <div class="legend" id="mapLegend"></div>
+        </div>
+      </div>
+      <div class="mappathbar hidden" id="mapPathBar">
+        <span id="mapPathTxt">最短演进路径</span>
+        <div class="seg">
+          <button class="ghost" id="btnMapPathPlay">
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="4.5 3 13 8 4.5 13 4.5 3"/></svg>
+            顺次试听
+          </button>
+          <button class="ghost" id="btnMapPathClear">清除路径</button>
+        </div>
+      </div>
+      <svg id="map" viewBox="0 0 920 540" preserveAspectRatio="xMidYMid meet"></svg>
+      <p class="hint">亮线 = 两者只差一个音（距离 2），暗线 = 差两个音以内。<b>滚轮缩放 · 按住拖动平移 · 双击回到当前调式。</b></p>
+    </section>
 
-<section class="panel" id="secDeck">
-  <div class="phead">
-    <h3>进行台 <small>拖和弦卡进槽位 · 拖槽位换顺序</small></h3>
-    <div class="qbar">
-      <span class="seg vseg">
-        <button class="ghost" data-v="3">三和弦</button>
-        <button class="ghost on" data-v="7">七和弦</button>
-      </span>
-      <span class="delab">拍号</span>
-      <select id="deckMeter" class="desel"></select>
-      <span class="delab">八度</span>
-      <span class="deckoct">
-        <button class="ghost" id="deckOctDown" title="整条进行降一个八度">−</button>
-        <b id="deckOctVal">0</b>
-        <button class="ghost" id="deckOctUp" title="整条进行升一个八度">+</button>
-      </span>
-      <button class="ghost" id="btnDeckPlay">▶ 播放</button>
-      <button class="ghost" id="btnDeckClear">清空</button>
-      <button class="ghost" id="btnDeckMidi">导出 .mid</button>
-      <button class="ghost" id="btnSatb">四部和声</button>
-      <button class="ghost" id="btnFour">四行谱</button>
-      <label class="chk">循环 <input type="checkbox" id="deckLoop" checked></label>
-    </div>
-  </div>
-  <div class="deck" id="deck"></div>
-  <div class="chiprow" id="deckChips"></div>
-  <div class="deckedit hidden" id="deckEdit">
-    <div class="derow exrow" id="deExRow">
-      <span class="delab">借来的和弦</span>
-      <b id="deExName"></b>
-      <span class="delab">时值</span>
-      <span class="deseg" id="deExDur"></span>
-      <button class="ghost" id="deExDel">删除槽位</button>
-    </div>
-    <div class="derow">
-      <span class="delab">来源音阶</span>
-      <select id="deMode" class="desel"></select>
-      <span class="delab">级数</span>
-      <span class="deseg" id="deDeg"></span>
-    </div>
-    <div class="derow">
-      <span class="delab">音数</span>
-      <span class="deseg" id="deSize"></span>
-      <span class="delab">排列</span>
-      <span class="deseg" id="deSpread"></span>
-      <span class="delab">转位</span>
-      <span class="deseg" id="deInv"></span>
-    </div>
-    <div class="derow">
-      <span class="delab">时值</span>
-      <span class="deseg" id="deDur"></span>
-      <span class="delab">内容</span>
-      <span class="deseg" id="deKind"></span>
-      <span class="deprev" id="deBars"></span>
-    </div>
-    <div class="derow">
-      <span class="delab">试听</span>
-      <button class="ghost" id="dePlay">▶ 这个和弦</button>
-      <button class="ghost" id="deDel">删除槽位</button>
-      <span class="deprev" id="dePreview"></span>
-    </div>
-  </div>
-  <div class="deckstaffbar">
-    <span class="striplabel">谱面</span>
-    <span class="seg"><button class="ghost" data-exp="deck" data-kind="svg" title="导出为 SVG（矢量，可在 Illustrator / Inkscape 里改）">SVG</button><button class="ghost" data-exp="deck" data-kind="png" title="导出为 PNG（位图，发到别处也不会缺字体）">PNG</button></span>
-  </div>
-  <div class="staffwrap" id="deckStaffWrap" style="margin-top:6px"><svg id="deckStaff" class="svstaff" xmlns="http://www.w3.org/2000/svg"></svg></div>
-  <p class="hint" id="deckHint"></p>
-</section>
+    <!-- 模块：实时变形 -->
+    <section class="panel" id="secMorph">
+      <div class="phead">
+        <h3>实时变形滑杆 <small>把某一级升降半音，观察它变成哪条调式</small></h3>
+        <button class="ghost" id="btnMorphReset">还原</button>
+      </div>
+      <div class="morphbody">
+        <div id="morphSliders"><div id="morphRows"></div></div>
+        <div class="mres" id="morphRes"></div>
+      </div>
+    </section>
 
-<section class="panel" id="secQuiz">
-  <div class="phead">
-    <h3>听辨测验 <small>听一段音阶与主和弦，选出调式</small></h3>
-    <div class="qbar">
-      <span class="qstat" id="quizScore">0 / 0</span>
-      <button class="ghost" id="btnQuizPlay">▶ 听题</button>
-      <button class="primary" id="btnQuizNew">下一题</button>
-    </div>
-  </div>
-  <div class="quizbody" id="quizBody"></div>
-</section>
+    <!-- 模块：练耳训练 -->
+    <section class="panel" id="secQuiz">
+      <div class="phead">
+        <h3>练耳训练 <small>听一段音阶与主和弦，辨认出调式</small></h3>
+        <div class="qbar">
+          <span class="qstat" id="quizScore">0 / 0</span>
+          <button class="ghost" id="btnQuizFixed" title="切换固定主音 / 随机主音">随机主音</button>
+          <button class="ghost" id="btnQuizPlay">
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="4.5 3 13 8 4.5 13 4.5 3"/></svg>
+            听题
+          </button>
+          <button class="primary" id="btnQuizNew">下一题</button>
+          <button class="ghost hidden" id="btnQuizNext" type="button" hidden>下一题</button>
+        </div>
+      </div>
+      <div class="quiz-stats" id="quizStats"></div>
+      <div class="quizbody" id="quizBody">
+        <div class="qfilters" id="quizScope"></div>
+        <div class="qopts" id="quizOpts"></div>
+        <div class="hint" id="quizFb"></div>
+      </div>
+    </section>
 
-<section class="panel" id="secMidi">
-  <div class="phead">
-    <h3>导出 MIDI <small>拖进 Cubase 直接改音色</small></h3>
-    <div class="qbar">
-      <label class="chk">速度 <input id="midiBpm" type="number" value="96" min="40" max="240" style="width:62px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:4px 6px"></label>
-      <button id="btnMidiScale">音阶 .mid</button>
-      <button id="btnMidiChords">和弦 .mid</button>
-      <button id="btnMidiAll">音阶 + 和弦</button>
-    </div>
-  </div>
-  <p class="hint" id="midiHint"></p>
-</section>
+    <!-- 模块：PianoTeq 风格桌面实时钢琴演奏台 -->
+    <section class="ptq-stage" id="secStage" aria-label="PianoTeq 实时钢琴演奏台">
+      <div class="ptq-rack">
+        <div class="ptq-zone left">
+          <select id="ptqTimbre" aria-label="钢琴音色">
+            <option value="grand">三角钢琴 Grand</option>
+            <option value="ep">电钢 Rhodes EP</option>
+            <option value="harpsi">羽管键琴 Harpsi</option>
+            <option value="organ">管风琴 Organ</option>
+            <option value="pad">合成垫 Pad</option>
+            <option value="sine">纯净正弦 Sine</option>
+          </select>
+          <span class="scrub-wrap" title="房间混响干湿比（上下拖动调节）">
+            <span class="scrub-unit">混响</span>
+            <input class="scrub-num" id="ptqReverb" type="number" min="0" max="60" step="1" value="20">
+            <span class="scrub-unit">%</span>
+          </span>
+          <div class="seg" id="ptqSpan" aria-label="琴键键幅">
+            <button type="button" data-span="49">49键</button>
+            <button type="button" class="on" data-span="61">61键</button>
+            <button type="button" data-span="88">88键</button>
+          </div>
+          <span class="ptq-oct" aria-label="八度移位">
+            <button type="button" id="ptqOctDown" title="降八度（[）">−</button>
+            <b id="ptqOctVal">0</b>
+            <button type="button" id="ptqOctUp" title="升八度（]）">+</button>
+          </span>
+        </div>
 
+        <div class="ptq-hud" aria-live="polite">
+          <div class="ptq-hud-main">
+            <span class="ptq-chord-sym idle" id="ptqChordSym">弹奏或输入 MIDI…</span>
+            <span class="ptq-chord-meta" id="ptqChordMeta">当前调式和弦实时识别</span>
+          </div>
+          <button type="button" class="primary" id="btnPtqCapture" title="将当前弹奏或踏板保持中的和弦写入底部进行台">
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6V3.8a.8.8 0 0 1 .8-.8H6M10 3h2.2a.8.8 0 0 1 .8.8V6M13 10v2.2a.8.8 0 0 1-.8.8H10M6 13H3.8a.8.8 0 0 1-.8-.8V10"/><circle cx="8" cy="8" r="1.4"/></svg>
+            捕获 → 进行台
+          </button>
+        </div>
+
+        <div class="ptq-zone right">
+          <button type="button" class="on" id="btnPtqGuide" title="在琴键上点亮当前调式主音与特征音引导灯">调式引导灯</button>
+          <button type="button" class="on" id="btnPtqKeys" title="在键帽前沿显示电脑键盘 QWERTY 键位">QWERTY</button>
+          <span class="ptq-pedal" id="ptqPedalLed" title="按住空格键或踩下 MIDI CC64 延音踏板">
+            <span class="ptq-led"></span>延音
+          </span>
+          <select id="ptqMidiIn" aria-label="MIDI 输入设备"><option value="">MIDI IN: 无</option></select>
+          <select id="ptqMidiOut" aria-label="MIDI 输出设备"><option value="">MIDI OUT: 关</option></select>
+          <span class="ptq-led" id="ptqMidiLed" title="MIDI 实时信号灯"></span>
+        </div>
+      </div>
+
+      <div class="ptq-bed">
+        <div class="ptq-felt" aria-hidden="true"></div>
+        <div class="ptq-keyboard" id="ptqKeyboard" data-span="61"></div>
+      </div>
+
+      <div class="ptq-hintbar" id="ptqHintBar">
+        <span>电脑键盘：下排 Z–M / 上排 Q–P 实时弹奏 · Space 延音踏板 · [ / ] 八度移位</span>
+        <span>鼠标按住可滑奏，点击键面纵深控制触键力度</span>
+      </div>
+    </section>
   </main>
 </div>
 
-<footer>
-  数据：每条音阶记的是<b>来源</b>（哪个传统/地域/理论体系）与<b>性质</b>（色彩、常用级数、标志性音程），音级只是最后的结果。<br>
-  音级名、七个和弦、距离全部由音高集合推导 —— 所以 #2 不会被写成 b3，和弦性质也不会抄错。<br>
-  和弦 = 在音阶内每隔一音叠三次；距离 = 音集对称差 + 0.5×三全音数差 + 0.5×主和弦性质差异。
-</footer>
+<!-- ========================================================================
+     底部常驻可折叠 8-Slot 迷你进行台 Dock (#deckDock)
+     ======================================================================== -->
+<div class="deck-dock" id="deckDock" aria-label="底部常驻进行台">
+  <div class="dock-bar" id="dockBar">
+    <div class="dock-left">
+      <button class="primary" id="btnDeckPlay" title="播放 / 暂停进行台">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="4.5 3 13 8 4.5 13 4.5 3"/></svg>
+        播放
+      </button>
+      <button class="icon-only" id="btnDeckStop" title="停止播放" aria-label="停止播放">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.2"/></svg>
+      </button>
+      <button class="icon-only on" id="btnDeckLoop" title="循环播放开关" aria-label="循环播放" aria-pressed="true">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="11.5 2.5 13.5 4.5 11.5 6.5"/><path d="M2.5 7.5V6a1.5 1.5 0 0 1 1.5-1.5h9.5"/><polyline points="4.5 13.5 2.5 11.5 4.5 9.5"/><path d="M13.5 8.5V10a1.5 1.5 0 0 1-1.5 1.5H2.5"/></svg>
+      </button>
+      <input type="checkbox" id="deckLoop" checked hidden aria-hidden="true">
+      <button id="btnDeckMetro" title="节拍器开关" aria-pressed="false">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 2.5h5L13 13.5H3L5.5 2.5z"/><line x1="8" y1="11.5" x2="12.5" y2="4.5"/><circle cx="10.5" cy="7.5" r="1"/></svg>
+        <span class="metro-led" id="metroLed"></span>
+      </button>
+      <span class="scrub-wrap" title="速度 BPM（上下拖动实时调速）">
+        <input class="scrub-num" id="deckBpm" type="number" min="40" max="240" value="96" aria-label="进行台速度 BPM">
+        <span class="scrub-unit">BPM</span>
+      </span>
+      <select id="deckMeter" class="desel" aria-label="拍号">
+        <option value="4/4">4/4</option>
+        <option value="3/4">3/4</option>
+        <option value="2/4">2/4</option>
+        <option value="6/8">6/8</option>
+        <option value="12/8">12/8</option>
+        <option value="5/4">5/4</option>
+        <option value="7/8">7/8</option>
+      </select>
+    </div>
 
-<dialog id="dlg">
+    <div class="dock-mini-slots" id="dockMiniSlots" aria-label="8 槽迷你进行台"></div>
+
+    <div class="dock-right">
+      <span class="satb-pill" id="dockSatbBadge">SATB 就绪</span>
+      <button id="btnDockExpand" aria-expanded="false" aria-controls="secDeck" title="展开 / 收起完整进行台与四部和声谱">
+        <svg class="ico chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 10 8 6 12 10"/></svg>
+        进行台
+        <span class="badge-cnt" id="deckBadge" hidden></span>
+      </button>
+    </div>
+  </div>
+
+  <section class="dock-drawer" id="secDeck">
+    <div class="deck-head">
+      <h3>进行台与四部和声工作台 <small>拖和弦卡进槽位 · 拖槽位换顺序 · 支持 0.5 拍与 SATB 锁定修复</small></h3>
+      <div class="qbar dbar">
+        <span class="seg vseg">
+          <button class="ghost" data-v="3">三和弦</button>
+          <button class="ghost on" data-v="7">七和弦</button>
+        </span>
+        <span class="deckoct" id="deckOct" aria-label="进行台整体八度">
+          <button class="ghost" id="deckOctDown" title="整条进行降一个八度">−</button>
+          <b id="deckOctVal">0</b>
+          <button class="ghost" id="deckOctUp" title="整条进行升一个八度">+</button>
+        </span>
+        <button class="ghost" id="btnSatb">四部和声</button>
+        <button class="ghost" id="btnFour">四行谱</button>
+        <button class="ghost" id="btnDeckMidi">导出 .mid</button>
+        <button class="ghost" id="btnDeckXml">导出 .musicxml</button>
+        <button class="ghost" id="btnDeckClear">清空</button>
+      </div>
+    </div>
+
+    <div id="deckSlots"><div class="deck" id="deck"></div></div>
+    <div class="chiprow" id="deckChips"></div>
+
+    <div class="deckedit hidden" id="deckEdit">
+      <div id="deckEditor">
+        <div class="derow exrow" id="deExRow">
+          <span class="delab">借用和弦</span>
+          <b id="deExName"></b>
+          <span class="delab">时值</span>
+          <span class="deseg" id="deExDur"></span>
+          <button class="ghost" id="deExDel">删除槽位</button>
+        </div>
+        <div class="derow">
+          <span class="delab">来源音阶</span>
+          <select id="deMode" class="desel"></select>
+          <span class="delab">级数</span>
+          <span class="deseg" id="deDeg"></span>
+        </div>
+        <div class="derow">
+          <span class="delab">音数</span>
+          <span class="deseg" id="deSize"></span>
+          <span class="delab">排列</span>
+          <span class="deseg" id="deSpread"></span>
+          <span class="delab">转位</span>
+          <span class="deseg" id="deInv"></span>
+        </div>
+        <div class="derow">
+          <span class="delab">时值</span>
+          <span class="deseg" id="deBeats"><span class="deseg" id="deDur"></span></span>
+          <span class="delab">内容</span>
+          <span class="deseg" id="deKind"></span>
+          <span class="deprev" id="deBars"></span>
+        </div>
+        <div class="derow">
+          <span class="delab">SATB 锁定</span>
+          <button class="ghost" id="deLockS" type="button" title="锁定当前槽位女高音 S 音高">
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.3"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>
+            锁高音 S
+          </button>
+          <button class="ghost" id="deLockB" type="button" title="锁定当前槽位低音 B 音高">
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.3"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>
+            锁低音 B
+          </button>
+          <button class="ghost" id="dePlay" type="button">
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="4.5 3 13 8 4.5 13 4.5 3"/></svg>
+            试听本槽
+          </button>
+          <button class="ghost" id="deDel" type="button">删除槽位</button>
+          <span class="deprev" id="dePreview"></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="satb-fixes" id="satbFixes" aria-label="SATB 违规一键修复建议"></div>
+
+    <div class="deckstaffbar">
+      <span class="striplabel">进行台大谱表</span>
+      <span class="satbnote" id="deckSatbNote"></span>
+      <span class="seg">
+        <button class="ghost" data-exp="deck" data-kind="svg" title="导出进行台 SVG">SVG</button>
+        <button class="ghost" data-exp="deck" data-kind="png" title="导出进行台 PNG">PNG</button>
+      </span>
+    </div>
+    <div class="staffwrap" id="deckStaffWrap" style="margin-top:6px">
+      <svg id="deckStaff" class="svstaff" xmlns="http://www.w3.org/2000/svg"></svg>
+    </div>
+    <p class="hint" id="deckHint"></p>
+  </section>
+</div>
+
+<!-- ========================================================================
+     统一导出弹窗 (#exportDlg，含 MusicXML / SVG / PNG / 链接 / 原 #secMidi)
+     ======================================================================== -->
+<dialog id="exportDlg" aria-labelledby="exportDlgTitle">
   <div class="dlgbody">
-    <h3>音阶数据是怎么组织的</h3>
+    <h3 id="exportDlgTitle">
+      <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v7.5"/><polyline points="5 5.5 8 2.5 11 5.5"/><path d="M3 10.5v2a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-2"/></svg>
+      统一导出中心
+    </h3>
+    <div class="exp-grid">
+      <div class="exp-card">
+        <h4>MusicXML 4.0（MuseScore / Dorico / Finale）</h4>
+        <div class="exp-btns">
+          <button id="btnExpScaleXml" type="button">当前音阶 .musicxml</button>
+          <button id="btnExpDeckXml" type="button">进行台 .musicxml</button>
+        </div>
+      </div>
+      <div class="exp-card">
+        <h4>谱面图像（矢量 SVG / 位图 PNG）</h4>
+        <div class="exp-btns">
+          <button id="btnExpScaleSvg" type="button">音阶 SVG</button>
+          <button id="btnExpScalePng" type="button">音阶 PNG</button>
+          <button id="btnExpDeckSvg" type="button">进行台 SVG</button>
+          <button id="btnExpDeckPng" type="button">进行台 PNG</button>
+        </div>
+      </div>
+      <div class="exp-card">
+        <h4>分享与讲义</h4>
+        <div class="exp-btns">
+          <button id="btnCopyLink" type="button">
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.8 9.2a2.8 2.8 0 0 0 4 0l1.8-1.8a2.8 2.8 0 0 0-4-4L7.7 4.3"/><path d="M9.2 6.8a2.8 2.8 0 0 0-4 0L3.4 8.6a2.8 2.8 0 0 0 4 4l.9-.9"/></svg>
+            复制分享链接
+          </button>
+          <button type="button" onclick="window.print()">打印讲义</button>
+        </div>
+      </div>
+    </div>
+
+    <section class="exp-midi-sec" id="secMidi">
+      <div class="phead">
+        <h3>导出 MIDI（.mid） <small>直接拖入 Cubase / Logic / FL Studio</small></h3>
+        <span class="scrub-wrap">
+          <span class="scrub-unit">速度</span>
+          <input class="scrub-num" id="midiBpm" type="number" value="96" min="40" max="240" aria-label="MIDI 导出速度">
+          <span class="scrub-unit">BPM</span>
+        </span>
+      </div>
+      <div class="exp-btns">
+        <button id="btnMidiScale" type="button">音阶 .mid</button>
+        <button id="btnMidiChords" type="button">各级和弦 .mid</button>
+        <button id="btnMidiAll" type="button">音阶 + 和弦 .mid</button>
+        <button id="btnMidiDeck" type="button">进行台 .mid</button>
+      </div>
+      <p class="hint" id="midiHint"></p>
+    </section>
+  </div>
+  <div class="dlgfoot">
+    <span class="credit">所有导出均在本地浏览器完成，零云端上传</span>
+    <button class="primary" id="exportClose" type="button" onclick="document.getElementById('exportDlg').close()">完成</button>
+  </div>
+</dialog>
+
+<!-- ========================================================================
+     音阶数据说明弹窗 (#dlg)
+     ======================================================================== -->
+<dialog id="dlg" aria-labelledby="dlgTitle">
+  <div class="dlgbody">
+    <h3 id="dlgTitle">音阶数据是怎么组织的</h3>
     <p style="color:var(--dim);font-size:13px;line-height:1.7;margin:0 0 12px">
       这里存的不是一张音级对照表，而是 60 条有出处的音乐语汇。每条只写五样东西：
     </p>
     <ol>
       <li><b>来源</b>：教会调式、旋律小调体系、和声小调体系、和声大调体系、那不勒斯与降二调式、爵士与布鲁斯、民族与地域、对称音阶 —— 共 8 个来源。</li>
       <li><b>旋法</b>：如果一个来源是成套的七声体系，记下它是第几个旋法；单条音阶则没有。</li>
-      <li><b>风格与色彩感受</b>：这条音阶在现实里最常出现在哪种乐种或地域（凯尔特、哥特、爵士、中国、中东……），以及听到它的第一印象（明亮、幽静、苦涩、诡谲……）—— 列表右侧的小圆角标签是风格，第二行末尾是色彩感受。</li>
-      <li><b>性质</b>：它在写作里扮演什么角色 —— 色彩（大 / 小 / 属 / 增三 / 双三度 / 无三度）、常用级数、标志性音程，以及自动算出的结构特征（对称、含增二度、没有半音……）。</li>
+      <li><b>风格与色彩感受</b>：这条音阶在现实里最常出现在哪种乐种或地域（凯尔特、哥特、爵士、中国、中东……），以及听到它的第一印象（明亮、幽静、苦涩、诡谲……）。</li>
+      <li><b>性质</b>：它在写作里扮演什么角色 —— 色彩（大 / 小 / 属 / 增三 / 双三度 / 无三度）、常用级数、标志性音程，以及自动算出的结构特征。</li>
       <li><b>音级</b>：相对主音的半音集合，放在最后 —— 它是上面几项的结果，不是定义。</li>
     </ol>
-    <p style="color:var(--dim2);font-size:12px;margin:12px 0 0">
-      音级名、各级和弦、调号、四部和声都由音高集合实时推导；每条音阶在列表里显示「来源 · 色彩 · 色彩感受」加风格标签，在标题下显示一句话出处。
+    <p style="color:var(--dim2);font-size:12px;margin:12px 0 0;line-height:1.7">
+      音级名、各级和弦、调号、四部和声都由音高集合实时推导（所以 #2 不会被写成 b3，和弦性质也不会抄错）；和弦 = 在音阶内每隔一音叠三次；距离 = 音集对称差 + 0.5×三全音数差 + 0.5×主和弦性质差异。
     </p>
   </div>
-  <div class="dlgfoot"><span class="credit">图标：東方Project 同人 · 画师 小旗 · © 上海アリス幻樂団</span><button class="primary" id="dlgClose">知道了</button></div>
+  <div class="dlgfoot">
+    <span class="credit">图标：東方Project 同人 · 画师 小旗 · © 上海アリス幻樂団</span>
+    <button class="primary" id="dlgClose">知道了</button>
+  </div>
 </dialog>
 
-<dialog id="setDlg">
+<!-- ========================================================================
+     设置弹窗 (#setDlg：4 主题 + 4 主色 + 8 音色 + #setReverb)
+     ======================================================================== -->
+<dialog id="setDlg" aria-labelledby="setDlgTitle">
   <div class="dlgbody">
-    <h3 class="dlgtitle"><img class="dlgmark" src="assets/icon-mark.png" alt="">设置</h3>
+    <h3 class="dlgtitle" id="setDlgTitle"><img class="dlgmark" src="assets/icon-mark.png" alt="">设置</h3>
 
     <div class="setsec">
-      <div class="sethead">声音</div>
+      <div class="sethead">声音引擎</div>
       <div class="setrow">
         <span class="setlab">音色</span>
         <div class="seg" id="setTimbre"></div>
       </div>
       <div class="timbredesc" id="setTimbreHint"></div>
       <div class="setrow">
+        <span class="setlab">房间混响</span>
+        <span class="scrub-wrap">
+          <input class="scrub-num" id="setReverb" type="number" min="0" max="60" step="1" value="20" aria-label="房间混响干湿比">
+          <span class="scrub-unit">%</span>
+        </span>
+      </div>
+      <div class="setrow">
         <span class="setlab">律制</span>
         <div class="seg" id="setTuning"></div>
       </div>
       <div class="setrow">
-        <span class="setlab">A4</span>
-        <input class="num" id="setA4" type="number" min="400" max="480" step="1">
-        <span class="unit">Hz</span>
+        <span class="setlab">A4 基准</span>
+        <span class="scrub-wrap">
+          <input class="scrub-num" id="setA4" type="number" min="400" max="480" step="1" value="440">
+          <span class="scrub-unit">Hz</span>
+        </span>
         <div class="mini" id="setA4Presets"></div>
       </div>
       <div class="setrow">
@@ -826,24 +2082,23 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
     </div>
 
     <div class="setsec">
-      <div class="sethead">界面</div>
+      <div class="sethead">工作室界面</div>
       <div class="setrow">
-        <span class="setlab">主题</span>
+        <span class="setlab">材质主题</span>
         <div class="seg" id="setTheme"></div>
       </div>
       <div class="setrow">
-        <span class="setlab">主色</span>
+        <span class="setlab">矿物主色</span>
         <div class="swatches" id="setAccent"></div>
       </div>
-
       <div class="setrow">
         <span class="setlab">版本</span>
-        <span class="setver">v__VERSION__ · 单文件 Web 应用 · 代码 MIT</span>
+        <span class="setver">v__VERSION__ · 单文件 Web 工作室 · 代码 MIT</span>
       </div>
     </div>
 
     <div class="setsec">
-      <div class="setsec-h">数据与备份</div>
+      <div class="sethead">数据与备份</div>
       <p class="sethint" id="dataWhere">数据位置：读取中…</p>
       <p class="sethint" id="dataSize"></p>
       <div class="setbtns">
@@ -851,12 +2106,15 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
         <button class="ghost" id="dataImport" type="button">导入备份…</button>
         <button class="ghost danger" id="dataReset" type="button">恢复出厂…</button>
         <input type="file" id="dataFile" accept=".json,application/json" hidden>
+        <button class="ghost hidden" id="btnExpData" type="button" hidden>导出备份</button>
+        <button class="ghost hidden" id="btnImpData" type="button" hidden>导入备份</button>
+        <button class="ghost hidden" id="btnResetData" type="button" hidden>恢复出厂</button>
+        <input type="file" id="impFile" accept=".json,application/json" hidden>
       </div>
     </div>
 
     <p class="sethint">
-      设置立即生效，存在这台机器的浏览器里（换浏览器或清缓存会重置）。A4 与律制同时影响试听、进行台播放与 <code>.mid</code> 的音高换算。
-      桌面版把这份设置与进行台存在 <code>userdata\</code>（便携模式）或 <code>%LOCALAPPDATA%\GengoetoriPalette</code>（普通模式）里。
+      设置立即生效，保存在本地浏览器或桌面版 <code>userdata\</code> / <code>%LOCALAPPDATA%\GengoetoriPalette</code> 中。A4 与律制同时影响试听、演奏台、进行台与 MIDI 音高换算。
     </p>
   </div>
   <div class="dlgfoot">

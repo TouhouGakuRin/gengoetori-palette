@@ -2,14 +2,30 @@
  * © 2026 TouhouGakurin / 幻歌鸟与风声之乐 · MIT License
  * https://github.com/TouhouGakurin/gengoetori-palette
  */
-/* ---------- 5. 启动：全局事件 + 初始化 ---------- */
+/* ---------- 5. 启动：全局事件 + 四主题 + 星图路径 + WebMIDI 状态 + 初始化 ---------- */
 
-/* 「播放和弦进行」的高亮定时器要能撤销：播放中点了别的播放按钮 / 和弦卡，
+/* 「播放和弦进行 / 星图路径」的高亮定时器要能撤销：播放中点了别的播放按钮 / 和弦卡，
    旧定时器不该继续改 state.chord 抢回选中态。 */
 let progTimers = [];
 function clearProgTimers(){
   progTimers.forEach(t => clearTimeout(t));
   progTimers = [];
+}
+
+const THEME_CYCLE = ["dark", "slate", "carbon", "light"];
+const THEME_NAMES = { dark: "墨岩", slate: "青石", carbon: "炭黑", light: "暖纸" };
+
+function syncThemeButton(theme){
+  const btn = $("#btnTheme");
+  if(!btn) return;
+  const cur = theme || state.theme || "dark";
+  const idx = THEME_CYCLE.indexOf(cur);
+  const next = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length];
+  const icoName = cur === "light" ? "moon" : "sun";
+  const ico = typeof icon === "function" ? icon(icoName) : "";
+  btn.innerHTML = `${ico} <span>${THEME_NAMES[cur] || cur}</span>`;
+  btn.title = `当前主题：${THEME_NAMES[cur] || cur}（点击切至 ${THEME_NAMES[next] || next}）`;
+  btn.setAttribute("aria-label", btn.title);
 }
 
 /* 卡片区标题随音阶音数变化（七声写「七个」，其余写「六个 / 八个 / 十二个」） */
@@ -57,8 +73,8 @@ function syncVoicingUI(){
 function setSpread(v){
   store.set("spread", v);
   syncVoicingUI();
-  renderStaff(); renderChordStaff();
-  /* 用 activeMode：变形滑杆动过时，听到的也得是变形后的音（谱面就是它画的） */
+  if(typeof renderStaff === "function") renderStaff();
+  if(typeof renderChordStaff === "function") renderChordStaff();
   playDegree(activeMode(), state.chord || 0, tonicObj(), { voiced: true, dur: 0.9 });
 }
 
@@ -66,16 +82,32 @@ function setInv(v){
   const n = chordDegrees(state.chord || 0).length;
   store.set("inv", Math.min(Math.max(+v || 0, 0), n - 1));
   syncVoicingUI();
-  renderStaff(); renderChordStaff();
+  if(typeof renderStaff === "function") renderStaff();
+  if(typeof renderChordStaff === "function") renderChordStaff();
   playDegree(activeMode(), state.chord || 0, tonicObj(), { voiced: true });
 }
 
 /* 顶部主音条的点击在 45-ui-tonic.js，其余事件集中在这里 */
 
-// 中国五声的内部选项：旋宫 / 偏音（按钮是现生成的，用事件委托）
+// 中国五声的内部选项：七声预设 / 旋宫 / 偏音（按钮是现生成的，用事件委托）
 document.addEventListener("click", (e) => {
   const b = e.target.closest("#pentaOpts button");
   if(!b) return;
+  if(b.dataset.preset !== undefined){
+    const pid = b.dataset.preset;
+    if(pid === "pure"){
+      store.set("b4", 0);
+      store.set("b7", 0);
+    } else if(typeof PENTA_PRESETS !== "undefined" && Array.isArray(PENTA_PRESETS)){
+      const hit = PENTA_PRESETS.find(p => p.id === pid);
+      if(hit){
+        store.set("b4", hit.b4);
+        store.set("b7", hit.b7);
+      }
+    }
+    renderAll();
+    return;
+  }
   if(b.dataset.pen !== undefined){ switchMode(b.dataset.pen); return; }
   if(b.dataset.model !== undefined) store.set("pentaChord", b.dataset.model);
   else if(b.dataset.b4 !== undefined) store.set("b4", +b.dataset.b4);
@@ -84,41 +116,53 @@ document.addEventListener("click", (e) => {
   renderAll();
 });
 
-$("#search").oninput = () => renderAll();
-$("#sortSel").onchange = () => renderAll();
-$("#segSpread").onclick = e => { const b = e.target.closest("button"); if(b) setSpread(b.dataset.spread); };
-$("#segInv").onclick = e => { const b = e.target.closest("button"); if(b && !b.disabled) setInv(b.dataset.inv); };
-$("#selA").onchange = e => switchMode(e.target.value);
-$("#selB").onchange = e => { store.set("B", e.target.value); renderAll(); };
+const _searchEl = $("#search") || $("#q");
+if(_searchEl) _searchEl.oninput = () => renderAll();
+const _sortEl = $("#sortSel");
+if(_sortEl) _sortEl.onchange = () => renderAll();
+const _segSpread = $("#segSpread");
+if(_segSpread) _segSpread.onclick = e => { const b = e.target.closest("button"); if(b) setSpread(b.dataset.spread); };
+const _segInv = $("#segInv");
+if(_segInv) _segInv.onclick = e => { const b = e.target.closest("button"); if(b && !b.disabled) setInv(b.dataset.inv); };
+const _selA = $("#selA");
+if(_selA) _selA.onchange = e => switchMode(e.target.value);
+const _selB = $("#selB");
+if(_selB) _selB.onchange = e => { store.set("B", e.target.value); renderAll(); };
 
 /* 播放音阶：走一遍 plan，再把同一份计划交给谱面做同步高亮 */
 function playScaleMarked(){
   clearProgTimers();
   const m = activeMode(), t = tonicObj();
-  const o = withTune({ arp: $("#arp").checked });
+  const o = withTune({ arp: $("#arp") ? $("#arp").checked : false });
   const plan = planScale(m, t, o);
   playEvents(plan, o.a4);
-  if(staffView === "scale") markPlan(plan);
+  if(typeof staffView !== "undefined" && staffView === "scale" && typeof markPlan === "function") markPlan(plan);
 }
 
-$("#btnScale").onclick = playScaleMarked;
+const _btnScale = $("#btnScale");
+if(_btnScale) _btnScale.onclick = playScaleMarked;
 
-$("#btnTonic").onclick = () => {
+const _btnTonic = $("#btnTonic");
+if(_btnTonic) _btnTonic.onclick = () => {
   clearProgTimers();
   const m = activeMode(), t = tonicObj();
   state.chord = 0;
-  $("#cards").querySelectorAll(".card").forEach(x => x.classList.toggle("sel", +x.dataset.i === 0));
-  renderChordStaff();
-  playDegree(m, 0, t, { arp: $("#arp").checked, dur: 1.0, voiced: true });
+  state.chordEx = null;
+  document.querySelectorAll(".bch.on").forEach(b => b.classList.remove("on"));
+  const cardsBox = $("#cards");
+  if(cardsBox) cardsBox.querySelectorAll(".card").forEach(x => x.classList.toggle("sel", +x.dataset.i === 0));
+  if(typeof renderChordStaff === "function") renderChordStaff();
+  playDegree(m, 0, t, { arp: $("#arp") ? $("#arp").checked : false, dur: 1.0, voiced: true });
 };
 
-$("#btnProg").onclick = () => {
+const _btnProg = $("#btnProg");
+if(_btnProg) _btnProg.onclick = () => {
   clearProgTimers();
   const m = activeMode(), t = tonicObj();
+  state.chordEx = null;
+  document.querySelectorAll(".bch.on").forEach(b => b.classList.remove("on"));
   audio();
-  /* 整条进行拼成一份计划一次排上：playEvents 每次都会清总线，
-     逐个 playDegree 会把先排的和弦掐掉，只剩最后一个能听见。 */
-  const o = withTune({ arp: $("#arp").checked });
+  const o = withTune({ arp: $("#arp") ? $("#arp").checked : false });
   let plan = [];
   for(let i = 0; i < m.pcs.length; i++){
     plan = plan.concat(planDegree(m, i, t, Object.assign({}, o, {
@@ -127,44 +171,230 @@ $("#btnProg").onclick = () => {
   playEvents(plan, o.a4);
   for(let i = 0; i < m.pcs.length; i++){
     progTimers.push(setTimeout(() => {
+      if(i >= activeMode().pcs.length) return;
       state.chord = i;
-      $("#cards").querySelectorAll(".card").forEach(x => x.classList.toggle("sel", +x.dataset.i === i));
-      renderChordStaff();
+      state.chordEx = null;
+      const cardsBox = $("#cards");
+      if(cardsBox) cardsBox.querySelectorAll(".card").forEach(x => x.classList.toggle("sel", +x.dataset.i === i));
+      if(typeof renderChordStaff === "function") renderChordStaff();
     }, i * 620));
   }
 };
 
-$("#btnAB").onclick = () => {
+const _btnAB = $("#btnAB");
+if(_btnAB) _btnAB.onclick = () => {
   clearProgTimers();
-  /* 跟 A/B 面板同一个口径（含偏音 / 变形），这里播的和面板写的必须是同一条音阶 */
   const a = (typeof compareModeA === "function" ? compareModeA() : byId(state.A));
   const b = byId(state.B), t = tonicObj();
   audio();
-  /* A 和弦与 B 和弦同一条时间线：分两次 playEvents 会把 A 掐掉 */
   const o = withTune({});
-  // 带上 voiced，让开放/密集排列与转位对 A-B 对比同样生效
   playEvents(planDegree(a, 0, t, Object.assign({}, o, { dur: 0.9, vel: 0.9, voiced: true }))
     .concat(planDegree(b, 0, t, Object.assign({}, o, { when: 1.3, dur: 0.9, vel: 0.9, voiced: true }))), o.a4);
   const onlyA = a.pcs.filter(p => !b.pcs.includes(p));
   const onlyB = b.pcs.filter(p => !a.pcs.includes(p));
-  const base = 48 + (o.oct || 0) * 12;      // 差异音跟着全局八度开关，别和和弦本体差两个八度
+  const base = 48 + (o.oct || 0) * 12;
   let w = 2.7;
-  onlyA.forEach((p, i) => { tone(base + ((t.pc + p) % 12), w + i * 0.16, 0.5, 1); });
+  onlyA.forEach((p, i) => { tone(base + t.pc + p, w + i * 0.16, 0.5, 1); });
   w += onlyA.length * 0.16 + 0.25;
-  onlyB.forEach((p, i) => { tone(base + ((t.pc + p) % 12), w + i * 0.16, 0.5, 1); });
+  onlyB.forEach((p, i) => { tone(base + t.pc + p, w + i * 0.16, 0.5, 1); });
 };
 
-$("#btnTheme").onclick = () => {
-  const h = document.documentElement;
-  const next = h.dataset.theme === "dark" ? "light" : "dark";
+/* ---------- 四主题切换（dark -> slate -> carbon -> light） ---------- */
+const _btnTheme = $("#btnTheme");
+if(_btnTheme) _btnTheme.onclick = () => {
+  const cur = document.documentElement.dataset.theme || state.theme || "dark";
+  const idx = THEME_CYCLE.indexOf(cur);
+  const next = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length];
   store.set("theme", next);
-  applySkin();
-  $("#btnTheme").textContent = next === "dark" ? "浅色" : "深色";
+  if(typeof applySkin === "function") applySkin();
+  syncThemeButton(next);
   if(typeof renderSettings === "function") renderSettings();
+  if(typeof syncMap === "function") syncMap();
+  if(typeof syncPianoStageTheme === "function") syncPianoStageTheme(next);
 };
 
-$("#btnDoc").onclick = () => $("#dlg").showModal();
-$("#dlgClose").onclick = () => $("#dlg").close();
+/* ---------- 弹窗：数据说明 / 统一导出 ---------- */
+const _btnDoc = $("#btnDoc");
+if(_btnDoc) _btnDoc.onclick = () => { const d = $("#dlg"); if(d && d.showModal) d.showModal(); };
+const _dlgClose = $("#dlgClose");
+if(_dlgClose) _dlgClose.onclick = () => { const d = $("#dlg"); if(d && d.close) d.close(); };
+
+const _btnExport = $("#btnExport");
+if(_btnExport) _btnExport.onclick = () => {
+  const d = $("#exportDlg");
+  if(d && typeof d.showModal === "function") d.showModal();
+};
+const _expDlg = $("#exportDlg");
+if(_expDlg){
+  _expDlg.addEventListener("click", e => {
+    if(e.target === _expDlg || e.target.closest("#exportDlgClose,[data-close='exportDlg']")){
+      _expDlg.close();
+    }
+  });
+}
+
+/* ---------- WebMIDI 顶栏状态灯与快捷跳转 ---------- */
+function syncMidiStatusUI(snap){
+  const btn = $("#btnMidiStatus");
+  const dot = $("#midiDot");
+  if(!btn && !dot) return;
+  const s = snap || (typeof WebMidiBridge !== "undefined" && WebMidiBridge.getState ? WebMidiBridge.getState() : null);
+  let stateCls = "idle";
+  let title = "WebMIDI：点击进入演奏台配置硬件设备";
+  if(!s || !s.supported){
+    stateCls = "off";
+    title = "当前环境不支持 WebMIDI（可在演奏台使用电脑键盘与鼠标）";
+  } else if(s.error){
+    stateCls = "err";
+    title = `WebMIDI 未就绪：${s.error}`;
+  } else if(s.hasInput || s.hasOutput){
+    stateCls = "active";
+    title = `WebMIDI 已连接（输入 ${s.inputs.length} · 输出 ${s.outputs.length}）`;
+  } else if(s.ready){
+    stateCls = "ready";
+    title = `WebMIDI 就绪（检测到 ${s.inputs.length} 输入 / ${s.outputs.length} 输出）`;
+  }
+  if(dot){
+    dot.classList.toggle("connected", stateCls === "active" || stateCls === "ready");
+    dot.classList.toggle("pulse", stateCls === "active");
+    dot.classList.toggle("err", stateCls === "err");
+  }
+  if(btn){
+    btn.classList.toggle("on", stateCls === "active");
+    btn.title = title;
+    btn.setAttribute("aria-label", title);
+  }
+}
+
+(function bindMidiStatus(){
+  if(typeof WebMidiBridge !== "undefined" && WebMidiBridge){
+    if(typeof WebMidiBridge.onStatus === "function"){
+      WebMidiBridge.onStatus(snap => syncMidiStatusUI(snap));
+    }
+    syncMidiStatusUI(WebMidiBridge.getState());
+  }
+  const btn = $("#btnMidiStatus");
+  if(btn){
+    btn.onclick = () => {
+      if(typeof WebMidiBridge !== "undefined" && WebMidiBridge && WebMidiBridge.isSupported && WebMidiBridge.isSupported()){
+        const st = WebMidiBridge.getState();
+        if(!st.ready && typeof WebMidiBridge.init === "function"){
+          WebMidiBridge.init().then(syncMidiStatusUI);
+        }
+      }
+      if(typeof showModule === "function") showModule("stage");
+    };
+  }
+})();
+
+/* ---------- 星图 3 维着色 + 最短演进路径导航与试听 ---------- */
+let activeMapPath = [];
+
+function updateMapPathBar(pathIds){
+  activeMapPath = Array.isArray(pathIds) ? pathIds.slice() : [];
+  if(typeof setMapPath === "function") setMapPath(activeMapPath);
+  const bar = $("#mapPathBar");
+  const txt = $("#mapPathTxt");
+  if(!bar) return;
+  if(activeMapPath.length < 2){
+    bar.hidden = true;
+    bar.classList.toggle("hidden", true);
+    if(txt) txt.textContent = "";
+    return;
+  }
+  bar.hidden = false;
+  bar.classList.toggle("hidden", false);
+  if(txt){
+    const names = activeMapPath.map(id => {
+      const m = byId(id);
+      return m ? m.cn : id;
+    });
+    txt.textContent = `演进路径（${activeMapPath.length} 步）：${names.join(" → ")}`;
+  }
+}
+
+function playMapPath(){
+  if(!activeMapPath.length) return;
+  clearProgTimers();
+  const t = tonicObj();
+  const o = withTune({});
+  let plan = [];
+  const stepDur = 1.65;
+  activeMapPath.forEach((id, idx) => {
+    const m = byId(id);
+    if(!m) return;
+    const startAt = idx * stepDur;
+    const sc = planScale(m, t, Object.assign({}, o, { when: startAt, gap: 0.12, dur: 0.14 }));
+    const last = sc[sc.length - 1];
+    const chAt = last ? last.at + 0.16 : startAt + 1.0;
+    const ch = planDegree(m, 0, t, Object.assign({}, o, { when: chAt, dur: 0.45, vel: 0.85, voiced: true }));
+    plan = plan.concat(sc, ch);
+    progTimers.push(setTimeout(() => {
+      if(typeof switchMode === "function") switchMode(id);
+    }, Math.round(startAt * 1000)));
+  });
+  if(plan.length) playEvents(plan, o.a4);
+}
+
+(function bindMapControls(){
+  const seg = $("#segMapColor");
+  if(seg){
+    const syncColorBtns = mode => {
+      seg.querySelectorAll("[data-mcol]").forEach(b => {
+        const on = b.dataset.mcol === mode;
+        b.classList.toggle("on", on);
+        b.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+    };
+    if(typeof getMapColorMode === "function") syncColorBtns(getMapColorMode());
+    seg.addEventListener("click", e => {
+      const b = e.target.closest("[data-mcol]");
+      if(!b) return;
+      const next = typeof setMapColorMode === "function" ? setMapColorMode(b.dataset.mcol) : b.dataset.mcol;
+      syncColorBtns(next);
+    });
+  }
+
+  const mapSvg = $("#map");
+  if(mapSvg){
+    // 捕获阶段监听星图节点点击：若点选远端节点（距离 > 2）或按住 Shift，自动计算并高亮最短半音演进路径
+    mapSvg.addEventListener("click", e => {
+      const g = e.target && e.target.closest ? e.target.closest(".node[data-id]") : null;
+      if(!g) return;
+      if(typeof mapState !== "undefined" && mapState && mapState.moved) return;
+      const targetId = g.dataset.id;
+      if(!targetId || targetId === state.A) return;
+      const curM = byId(state.A), tgtM = byId(targetId);
+      if(!curM || !tgtM || typeof findMapPath !== "function") return;
+      const dist = distance(curM, tgtM).score;
+      if(e.shiftKey || dist > 2){
+        const path = findMapPath(state.A, targetId);
+        if(path && path.length >= 2) updateMapPathBar(path);
+        if(e.shiftKey){
+          e.stopPropagation();
+          return;
+        }
+      } else if(activeMapPath.length){
+        updateMapPathBar([]);
+      }
+    }, true);
+  }
+
+  const btnPlay = $("#btnMapPathPlay");
+  if(btnPlay){
+    if(!btnPlay.querySelector("svg") && typeof icon === "function"){
+      btnPlay.innerHTML = `${icon("play")} 顺次试听路径`;
+    }
+    btnPlay.onclick = playMapPath;
+  }
+  const btnClear = $("#btnMapPathClear");
+  if(btnClear){
+    btnClear.onclick = () => {
+      clearProgTimers();
+      updateMapPathBar([]);
+    };
+  }
+})();
 
 /* 模块切换：一次只显示一个模块，左栏音阶库不跟着消失 */
 document.querySelectorAll("[data-mod]").forEach(b => {
@@ -180,7 +410,8 @@ document.querySelectorAll("[data-mod]").forEach(b => {
 
 /* ---------- 听：持续主音 + 律制 ---------- */
 
-$("#btnDrone").onclick = () => {
+const _btnDrone = $("#btnDrone");
+if(_btnDrone) _btnDrone.onclick = () => {
   const on = !state.drone;
   store.set("drone", on);
   if(on) droneOn(tonicObj().pc, state.a4);
@@ -193,33 +424,46 @@ document.querySelectorAll("[data-tuning]").forEach(b => {
     store.set("tuning", b.dataset.tuning);
     setTuning(state.tuning, tonicObj().pc);
     renderAll();
-    if(state.drone) droneOn(tonicObj().pc, state.a4);   // 换律制时 drone 不用变，但保个平安
+    if(state.drone) droneOn(tonicObj().pc, state.a4);
   };
 });
 
-$("#btnMorphReset").onclick = () => morphReset();
-$("#btnQuizNew").onclick = () => newQuiz();
-$("#btnQuizPlay").onclick = () => playQuiz();
+const _btnMorphReset = $("#btnMorphReset");
+if(_btnMorphReset) _btnMorphReset.onclick = () => morphReset();
+const _btnQuizNew = $("#btnQuizNew") || $("#btnQuizNext");
+if(_btnQuizNew) _btnQuizNew.onclick = () => newQuiz();
+const _btnQuizPlay = $("#btnQuizPlay");
+if(_btnQuizPlay) _btnQuizPlay.onclick = () => playQuiz();
 
-/* 键盘：空格试听当音阶，← → 换调式，Esc 关弹窗 */
+/* 键盘：空格试听当音阶，← → 换调式，Esc 关弹窗；钢琴演奏台激活时优先放行弹奏键与 Space */
 document.addEventListener("keydown", e => {
+  const openDlg = document.querySelector("dialog[open]");
+  if(openDlg){
+    if(e.key === "Escape") openDlg.close();
+    return;
+  }
   const tag = (e.target.tagName || "").toLowerCase();
   if(tag === "input" || tag === "select" || tag === "textarea") return;
-  // 焦点在按钮、链接或可编辑区时，空格与回车归控件自己，不再被全局试听抢走
   if(e.target.closest && e.target.closest("button,a,[role=button],[contenteditable=true]")) return;
-  // Alt+1…7 直接切模块（与顶部按钮顺序一致）
-  if(e.altKey && /^[1-7]$/.test(e.key) && typeof MODULES !== "undefined"){
+
+  // Alt+1…6 直接切模块（与顶部按钮顺序一致）
+  if(e.altKey && /^[1-9]$/.test(e.key) && typeof MODULES !== "undefined"){
     const m = MODULES[Number(e.key) - 1];
     if(m){ e.preventDefault(); showModule(m.id); return; }
   }
-  if(e.code === "Space"){ e.preventDefault(); playScaleMarked(); return; }
+
   if(e.key === "Escape"){
-    const d = document.querySelector("dialog[open]");
-    if(d){ d.close(); return; }
     if(typeof libSetOpen === "function") libSetOpen(false);
     return;
   }
-  if(e.key === "ArrowLeft" || e.key === "ArrowRight"){
+
+  // 钢琴演奏台激活时，把 Space（延音踏板）与 QWERTY 弹奏键完全交由演奏台处理
+  if(typeof isPianoStageActive === "function" && isPianoStageActive()){
+    return;
+  }
+
+  if(e.code === "Space"){ e.preventDefault(); playScaleMarked(); return; }
+  if((e.key === "ArrowLeft" || e.key === "ArrowRight") && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey){
     const i = MODES.findIndex(m => m.id === state.A);
     if(i < 0) return;
     const n = (i + (e.key === "ArrowRight" ? 1 : -1) + MODES.length) % MODES.length;
@@ -234,7 +478,7 @@ document.addEventListener("keydown", e => {
   try{ hadTone = localStorage.getItem("mlab-tone") !== null; }catch(_){}
   store.load();
   if(typeof loadDeck === "function") loadDeck();
-  if(!hadTone && deck.savedTone != null && deck.slots.some(Boolean)){
+  if(!hadTone && typeof deck !== "undefined" && deck && deck.savedTone != null && deck.slots && deck.slots.some(Boolean)){
     state.tone = deck.savedTone;
     setTimeout(() => {
       if(typeof toast === "function"){
@@ -243,22 +487,30 @@ document.addEventListener("keydown", e => {
       }
     }, 700);
   }
-  applyHash();       // 链接里带了 #m=…&t=… 就先按链接来
-  applySkin();       // 主题 + 主色
-  $("#btnTheme").textContent = state.theme === "dark" ? "浅色" : "深色";
+  if(typeof applyHash === "function") applyHash();       // 链接里带了 #m=…&t=… 就先按链接来
+  if(typeof applySkin === "function") applySkin();       // 主题 + 主色
+  syncThemeButton(state.theme);
   if(typeof bindSettings === "function") bindSettings();
   document.querySelectorAll(".vseg button").forEach(b => b.classList.toggle("on", b.dataset.v === state.voicing));
   syncVoicingUI();
   const ct = $("#cardsTitle");
   if(ct) ct.textContent = cardsTitleText(state.voicing);
-  renderAll();       // selects / quiz 都在 UI_ORDER 里，不必单独调
-  renderMap();
-  newQuiz();
+  renderAll();
+  if(typeof renderMap === "function") renderMap();
+  if(typeof newQuiz === "function") newQuiz();
 
-  // 窗口拉宽到双栏时，把还开着的抽屉收回去，免得遮在正文上
+  // 窗口拉宽到双栏时，把还开着的抽屉收回去；进行台展开时按新宽度重折行
+  let resizeTimer = 0;
   window.addEventListener("resize", () => {
     if(!window.matchMedia || !matchMedia("(max-width:980px)").matches){
       if(typeof libSetOpen === "function") libSetOpen(false);
+    }
+    const dock = document.getElementById("deckDock");
+    const dockOpen = (dock && dock.classList.contains("is-expanded"))
+      || (typeof currentModule !== "undefined" && currentModule === "deck");
+    if(dockOpen && typeof renderDeckStaff === "function"){
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => { try{ renderDeckStaff(); }catch(_){} }, 120);
     }
   }, { passive: true });
 

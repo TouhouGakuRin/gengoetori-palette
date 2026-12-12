@@ -29,7 +29,7 @@ function load() {
   const factory = new Function(
     "state",
     code +
-      "\nreturn {MODES,TONICS,spell,chordOf,chordVoicing,chordDegrees,chordSize,drawStaff,drawGrand,planMeter,meterOf,staffShift,octaveFor,IONIAN};"
+      "\nreturn {MODES,TONICS,spell,chordOf,chordVoicing,chordDegrees,chordSize,drawStaff,drawRows,drawGrand,drawStack,planMeter,meterOf,staffShift,octaveFor,pickSpelling,bestKeySig,keyNotesOfFifths,keyFifthsFor,IONIAN,G,MET};"
   );
   return factory(stateStub);
 }
@@ -286,4 +286,452 @@ test("拍号谱面：组的标签 / 和弦记号 / 违规红点画在该组首�
     { meter, slotW: 104, scale: 1 });
   assert.equal((r2.markup.match(/class="lab"/g) || []).length, 1, "切两片的长音只画一个标签");
   assert.equal((r2.markup.match(/class="cnm"/g) || []).length, 1, "切两片的长音只画一个记号");
+});
+
+/* ---------- Wave 2 深度回归测试 ---------- */
+
+test("五线谱：临时记号按绝对升降绘制（重升 U+E263 / 重降 U+E264 / 单升降不变重）", () => {
+  // 7 升调号下的 F## 必须画重升号 U+E263，不能因 alt=2-1=1 误画单升号
+  const fss = ML.drawStaff([{ notes: [{ step: 31, li: 3, nacc: 2 }] }], {
+    keyNotes: ML.keyNotesOfFifths(7), slotW: 80, scale: 1,
+  });
+  assert.ok(fss.markup.includes(ML.G.doubleSharp), "F## 在 7 升调号下应画重升号 U+E263");
+  assert.ok(!fss.markup.includes(`class="acc"`) || !fss.markup.match(/class="acc"[^>]*>\uE262</), "F## 不得误画成单升号");
+
+  // 7 降调号下的 Bbb 必须画重降号 U+E264
+  const bbb = ML.drawStaff([{ notes: [{ step: 34, li: 6, nacc: -2 }] }], {
+    keyNotes: ML.keyNotesOfFifths(-7), slotW: 80, scale: 1,
+  });
+  assert.ok(bbb.markup.includes(ML.G.doubleFlat), "Bbb 在 7 降调号下应画重降号 U+E264");
+
+  // 6 升调号（含 E#）下的 Eb 必须画单降号 U+E260，不得因 alt=-1-1=-2 误画两个降号
+  const eb = ML.drawStaff([{ notes: [{ step: 30, li: 2, nacc: -1 }] }], {
+    keyNotes: ML.keyNotesOfFifths(6), slotW: 80, scale: 1,
+  });
+  const accMatch = eb.markup.match(/class="acc"[^>]*>([^<]+)</);
+  assert.ok(accMatch && accMatch[1] === ML.G.flat, "升号调里的单降音只能画单个降号");
+});
+
+test("拍号谱面：小节内临时记号追踪（同小节还原号补画、跨小节 tieIn 不重复画）", () => {
+  const meter = ML.meterOf("4/4");
+  const r1 = ML.drawStaff([
+    { dur: 2, notes: [{ step: 31, li: 3, nacc: 1 }] },
+    { dur: 2, notes: [{ step: 31, li: 3, nacc: 0 }] },
+  ], { meter, keyNotes: ML.keyNotesOfFifths(0), slotW: 92, scale: 1 });
+  assert.ok(r1.markup.includes(ML.G.sharp), "前拍 F# 应画升号");
+  assert.ok(r1.markup.includes(ML.G.natural), "同小节后拍 F♮ 必须补画还原号");
+
+  const r2 = ML.drawStaff([
+    { dur: 6, notes: [{ step: 31, li: 3, nacc: 1 }] },
+  ], { meter, keyNotes: ML.keyNotesOfFifths(0), slotW: 92, scale: 1 });
+  const sharps = r2.markup.match(/class="acc"[^>]*>\uE262</g) || [];
+  assert.equal(sharps.length, 1, "跨小节延音线续片不应重复画临时升号");
+});
+
+test("五线谱：非对称槽宽彻底消除全库临时记号左溢碰撞（60 音阶 × 12 主音）", () => {
+  for (const m of ML.MODES) {
+    for (const t of ML.TONICS) {
+      const sp = ML.spell(m, t);
+      const base = 60 + t.pc;
+      const gs = [];
+      for (let i = 0; i < m.pcs.length; i++) {
+        const v = ML.chordVoicing(m, i, { voicing: "7", inv: 0, spread: "close" });
+        const r0 = base + m.pcs[i], sh = ML.staffShift(r0, v.off), li0 = sp[i].li;
+        const notes = v.off.map((o, k) => {
+          const midi = r0 + o + sh, j = v.degs[k], octS = ML.octaveFor(sp[j].li, midi);
+          return ML.pickSpelling(li0, r0, midi, { step: sp[j].li + 7 * octS, li: sp[j].li, nacc: sp[j].nacc });
+        });
+        gs.push({ notes });
+      }
+      const kn = m.pcs.length === 7 ? sp.map(s => ({ li: s.li, nacc: s.nacc })) : ML.keyNotesOfFifths(ML.keyFifthsFor(m, t));
+      const r = ML.drawStaff(gs, { slotW: 64, scale: 1, keyNotes: kn, mark: true });
+      const ksigXs = [...r.markup.matchAll(/class="ksig" x="(-?[\d.]+)"/g)].map(x => +x[1] + 10);
+      const barrier = ksigXs.length ? Math.max(...ksigXs) : 42;
+      const chs = [...r.markup.matchAll(/<g class="ch" data-gi="(\d+)">([\s\S]*?)<\/g>/g)];
+      let prevMaxX = 0;
+      for (const [, gi, body] of chs) {
+        const accXs = [...body.matchAll(/class="acc" x="(-?[\d.]+)"/g)].map(x => +x[1]);
+        const nhXs = [...body.matchAll(/class="nh[^"]*" x="(-?[\d.]+)"/g)].map(x => +x[1] + 11.8);
+        if (accXs.length) {
+          const minAcc = Math.min(...accXs);
+          if (+gi === 0) assert.ok(minAcc >= barrier, `${m.id}/${t.pc} 首和弦记号撞入调号`);
+          if (prevMaxX > 0) assert.ok(minAcc >= prevMaxX, `${m.id}/${t.pc} gi=${gi} 记号撞入前和弦`);
+        }
+        if (nhXs.length) prevMaxX = Math.max(...nhXs);
+      }
+    }
+  }
+});
+
+test("五线谱：全音符二度不重叠、附点不压二度符头、同度双音并列、空音组不产 NaN", () => {
+  const meter = ML.meterOf("4/4");
+  const rw = ML.drawStaff([{ dur: 4, notes: [{ step: 34, li: 6, nacc: 0 }, { step: 35, li: 0, nacc: 0 }] }],
+    { meter, slotW: 92, scale: 1 });
+  const wxs = [...rw.markup.matchAll(/class="nh" x="(-?[\d.]+)"/g)].map(x => +x[1]);
+  assert.ok(Math.abs(wxs[1] - wxs[0]) >= ML.MET.wholeW, "全音符二度间距必须 >= 全音符头宽");
+
+  const rd = ML.drawStaff([{ dur: 3, notes: [{ step: 30, li: 2, nacc: 0 }, { step: 31, li: 3, nacc: 0 }] }],
+    { meter, slotW: 92, scale: 1 });
+  const nhRight = Math.max(...[...rd.markup.matchAll(/class="nh" x="(-?[\d.]+)"/g)].map(x => +x[1] + ML.MET.noteW));
+  const dots = [...rd.markup.matchAll(/class="dot" x="(-?[\d.]+)" y="(-?[\d.]+)"/g)].map(x => ({ x: +x[1], y: +x[2] }));
+  assert.equal(dots.length, 2);
+  assert.ok(dots.every(d => d.x > nhRight), "所有附点必须落在最右符头之外");
+  assert.notEqual(dots[0].y, dots[1].y, "相邻线与间的附点不应重叠在同一 y");
+
+  // 同度双音（SATB 同音或同字母异升降）左右并列
+  const ru = ML.drawStaff([{ notes: [{ step: 31, li: 3, nacc: 0 }, { step: 31, li: 3, nacc: 1 }] }],
+    { slotW: 80, scale: 1 });
+  const uxs = [...ru.markup.matchAll(/class="nh" x="(-?[\d.]+)"/g)].map(x => +x[1]);
+  assert.ok(Math.abs(uxs[1] - uxs[0]) >= 9, "同度双音符头必须错开");
+
+  // 空音组安全不产 NaN
+  const re = ML.drawStaff([{ notes: [] }], { slotW: 80, scale: 1 });
+  assert.ok(!re.markup.includes("NaN") && !re.markup.includes("Infinity"));
+
+  // 拍号数字 0..9 支持（如 6/8）
+  const r68 = ML.drawStaff([{ dur: 3, notes: ONE }], { meter: { id: "6/8", beats: 6, unit: 8 }, slotW: 92, scale: 1 });
+  assert.ok(r68.markup.includes(ML.G.ts6) && r68.markup.includes(ML.G.ts8), "6/8 应画出 ts6 与 ts8 字形");
+});
+
+test("五线谱：drawRows 全局唯一 data-gi 与非七声临时记号计数", () => {
+  const chrom = ML.MODES.find(m => m.id === "chrom");
+  const gs = scaleGroups(chrom, ML.TONICS[0]);
+  const r = ML.drawRows(gs, { maxSlots: 8, mark: true, scale: 1, keyNotes: ML.keyNotesOfFifths(0) });
+  const gis = [...r.markup.matchAll(/data-gi="(\d+)"/g)].map(x => +x[1]);
+  assert.deepEqual(gis, gs.map((_, i) => i), "折行后 data-gi 必须全局唯一连续");
+  assert.equal(r.cost, 5, "C 半音阶无调号应统计出 5 处不同临时记号，而非恒为 0");
+});
+
+test("五线谱：drawGrandSystems 折行保留延音线、不重复标签/红点/拍号/终止线并支持 mark", () => {
+  const meter = ML.meterOf("4/4");
+  const tre = [
+    { dur: 6, label: "I", sub: "C", warn: true, notes: ONE },
+    { dur: 4, label: "IV", sub: "F", notes: ONE },
+    { dur: 4, label: "V", sub: "G", notes: ONE },
+  ];
+  const bas = [
+    { dur: 6, notes: [{ step: 21, li: 0, nacc: 0 }] },
+    { dur: 4, notes: [{ step: 21, li: 0, nacc: 0 }] },
+    { dur: 4, notes: [{ step: 21, li: 0, nacc: 0 }] },
+  ];
+  const r = ML.drawGrand(tre, bas, { meter, maxW: 360, slotW: 92, scale: 1, mark: true });
+  assert.equal((r.markup.match(/class="lab"/g) || []).length, 3, "3 组和弦折行后只画 3 个级数标签");
+  assert.equal((r.markup.match(/class="warn"/g) || []).length, 1, "违规红点只画 1 次");
+  assert.ok((r.markup.match(/class="tie"/g) || []).length >= 6, "跨小节与跨行延音线不得丢失");
+  assert.equal((r.markup.match(/class="ts"/g) || []).length, 4, "拍号只画在第一行大谱表（高音 2 + 低音 2）");
+  assert.equal((r.markup.match(/class="bl2"/g) || []).length, 2, "终止粗双线只画在最后一行大谱表");
+  assert.ok(r.markup.includes('data-gi="0"') && r.markup.includes('data-gi="2"'), "metered 谱面支持 opts.mark");
+});
+
+test("五线谱：drawStack 四行谱对齐且支持声部名", () => {
+  const meter = ML.meterOf("4/4");
+  const rows = [
+    { clef: "treble", name: "S", groups: [{ dur: 4, notes: ONE }] },
+    { clef: "treble", name: "A", groups: [{ dur: 4, notes: ONE }] },
+    { clef: "bass", name: "T", groups: [{ dur: 4, notes: [{ step: 22, li: 1, nacc: 0 }] }] },
+    { clef: "bass", name: "B", groups: [{ dur: 4, notes: [{ step: 18, li: 4, nacc: 0 }] }] },
+  ];
+  const r = ML.drawStack(rows, { meter, slotW: 92, scale: 1 });
+  assert.ok(r.markup.includes(">S</text>") && r.markup.includes(">B</text>"), "四行谱应输出声部名");
+  assert.ok(!r.markup.includes("NaN"));
+});
+
+/* ---------- v2.0 雕版升级测试：八分符尾/自动符杠、复拍子、SATB 双符干红弧、四行谱全槽标签 ---------- */
+
+test("八分音符：孤立八分画 SMuFL 符尾、八分休止画 U+E4E6", () => {
+  const meter = { id: "4/4", num: 4, den: 4, beats: 4, unit: 4 };
+  // 低音位（符干向上 -> U+E240）与高音位（符干向下 -> U+E241）与八分休止（U+E4E6）
+  const plan = {
+    bar: 4, bars: 1, total: 1.5,
+    items: [
+      { gi: 0, pos: 0, len: 0.5, rest: false, g: { notes: [{ step: 30, li: 2, nacc: 0 }] } },
+      { gi: 1, pos: 0.5, len: 0.5, rest: true, g: { rest: true, notes: [] } },
+      { gi: 2, pos: 1.0, len: 0.5, rest: false, g: { notes: [{ step: 38, li: 3, nacc: 0 }] } },
+    ],
+  };
+  const r = ML.drawStaff([], { meter, plan, slotW: 92, scale: 1 });
+  assert.ok(r.markup.includes(ML.G.flag8Up), "低位孤立八分应画上符尾 U+E240");
+  assert.ok(r.markup.includes(ML.G.flag8Down), "高位孤立八分应画下符尾 U+E241");
+  assert.ok(r.markup.includes(ML.G.restEighth), "八分休止应画 U+E4E6");
+  assert.equal((r.markup.match(/class="flag"/g) || []).length, 2, "两个孤立八分应画两处符尾");
+  assert.equal((r.markup.match(/class="beam"/g) || []).length, 0, "孤立八分不应画符杠");
+  assert.ok(!r.markup.includes("NaN"));
+});
+
+test("八分音符自动符杠：同 beamGroup 统一符干朝向、限幅斜率、多组独立符杠", () => {
+  const meter = { id: "4/4", num: 4, den: 4, beats: 4, unit: 4 };
+  const plan = {
+    bar: 4, bars: 1, total: 2,
+    items: [
+      // 第一组：低音大跨度上行（测试斜率限幅）
+      { gi: 0, pos: 0, len: 0.5, rest: false, beamGroup: 1, beamPos: "start", g: { notes: [{ step: 28, li: 0, nacc: 0 }] } },
+      { gi: 1, pos: 0.5, len: 0.5, rest: false, beamGroup: 1, beamPos: "end", g: { notes: [{ step: 35, li: 0, nacc: 0 }] } },
+      // 第二组：高音拱形（测试符干统一下行 + 水平符杠）
+      { gi: 2, pos: 1.0, len: 0.5, rest: false, beamGroup: 2, beamPos: "start", g: { notes: [{ step: 37, li: 2, nacc: 0 }] } },
+      { gi: 3, pos: 1.5, len: 0.5, rest: false, beamGroup: 2, beamPos: "mid", g: { notes: [{ step: 40, li: 5, nacc: 0 }] } },
+      { gi: 4, pos: 2.0, len: 0.5, rest: false, beamGroup: 2, beamPos: "end", g: { notes: [{ step: 36, li: 1, nacc: 0 }] } },
+    ],
+  };
+  const r = ML.drawStaff([], { meter, plan, slotW: 92, scale: 1 });
+  const beams = [...r.markup.matchAll(/<polygon class="beam"[^>]*points="([^"]+)"/g)];
+  assert.equal(beams.length, 2, "两组连续八分应绘制两条 <polygon class='beam'>");
+  assert.equal((r.markup.match(/class="flag"/g) || []).length, 0, "连符杠的八分不应再画独立符尾");
+  // 验证第一条符杠斜率被限幅在 0.25 以内
+  const pts1 = beams[0][1].trim().split(/\s+/).map(p => p.split(",").map(Number));
+  const slope1 = Math.abs((pts1[1][1] - pts1[0][1]) / (pts1[1][0] - pts1[0][0]));
+  assert.ok(slope1 <= 0.255, `符杠斜率应被限幅 <= 0.25，实际 ${slope1.toFixed(3)}`);
+  assert.ok(!r.markup.includes("NaN"));
+});
+
+test("复拍子与不对称拍号：6/8、12/8（两位居中）、5/4、7/8", () => {
+  const cases = [
+    [{ id: "6/8", num: 6, den: 8, beats: 6, unit: 8 }, ML.G.ts6, ML.G.ts8, false],
+    [{ id: "12/8", num: 12, den: 8, beats: 12, unit: 8 }, ML.G.ts1 + ML.G.ts2, ML.G.ts8, true],
+    [{ id: "5/4", num: 5, den: 4, beats: 5, unit: 4 }, ML.G.ts5, ML.G.ts4, false],
+    [{ id: "7/8", num: 7, den: 8, beats: 7, unit: 8 }, ML.G.ts7, ML.G.ts8, false],
+  ];
+  for (const [meter, numG, denG, isTwoDigit] of cases) {
+    const plan = {
+      bar: meter.num * (4 / meter.den), bars: 1, total: 1,
+      items: [{ gi: 0, pos: 0, len: 1, rest: false, g: { notes: ONE } }],
+    };
+    const r = ML.drawStaff([], { meter, plan, slotW: 92, scale: 1 });
+    assert.ok(r.markup.includes(numG), `${meter.id} 缺少分子字形`);
+    assert.ok(r.markup.includes(denG), `${meter.id} 缺少分母字形`);
+    const tsTags = [...r.markup.matchAll(/<text class="ts"([^>]*)>([^<]+)<\/text>/g)];
+    assert.equal(tsTags.length, 2, `${meter.id} 拍号应为分子/分母两段文本`);
+    if (isTwoDigit) {
+      assert.ok(tsTags[0][1].includes('text-anchor="middle"'), "12/8 两位数分子应居中对齐");
+      assert.ok(tsTags[1][1].includes('text-anchor="middle"'), "12/8 分母应与两位数分子同心居中");
+      const x0 = +tsTags[0][1].match(/x="([\d.]+)"/)[1];
+      const x1 = +tsTags[1][1].match(/x="([\d.]+)"/)[1];
+      assert.equal(x0, x1, "12/8 分子与分母中心 x 必须一致");
+    }
+    assert.ok(!r.markup.includes("NaN"));
+  }
+});
+
+test("SATB 大谱表：S上/A下 T上/B下分声部双符干、同度/二度避让与违规红弧", () => {
+  const meter = ML.meterOf("4/4");
+  const tre = [
+    // 槽 0：正常三度以上间距（S=G4, A=E4 -> 同列对齐，S上 A下）
+    { dur: 2, label: "I", notes: [{ step: 32, li: 4, nacc: 0 }, { step: 30, li: 2, nacc: 0 }] },
+    // 槽 1：同度（S=F4, A=F4 -> 左右错位避让）
+    { dur: 2, label: "IV", notes: [{ step: 31, li: 3, nacc: 0 }, { step: 31, li: 3, nacc: 0 }] },
+    // 槽 2：二度（S=G4, A=F4 -> 左右错位避让）
+    { dur: 2, label: "V", notes: [{ step: 32, li: 4, nacc: 0 }, { step: 31, li: 3, nacc: 0 }] },
+  ];
+  const bas = [
+    { dur: 2, sub: "C", notes: [{ step: 26, li: 5, nacc: 0 }, { step: 21, li: 0, nacc: 0 }] },
+    { dur: 2, sub: "F", notes: [{ step: 25, li: 4, nacc: 0 }, { step: 24, li: 3, nacc: 0 }] },
+    { dur: 2, sub: "G", notes: [{ step: 25, li: 4, nacc: 0 }, { step: 25, li: 4, nacc: 0 }] },
+  ];
+  const satbLinks = [
+    { from: 0, to: 1, pair: ["S", "B"], kind: "平行五度", msg: "S/B 平行五度：两声部同向进到纯五度" },
+    { from: 1, to: 1, pair: ["A", "T"], kind: "间距过大", msg: "A/T 超过八度" },
+  ];
+  const r = ML.drawGrand(tre, bas, { meter, satb: true, satbLinks, slotW: 92, scale: 1, mark: true });
+
+  // 验证四声部双符干朝向
+  assert.equal((r.markup.match(/data-voice="S" data-dir="up"/g) || []).length, 3, "高音谱 S 全部向上");
+  assert.equal((r.markup.match(/data-voice="A" data-dir="down"/g) || []).length, 3, "高音谱 A 全部向下");
+  assert.equal((r.markup.match(/data-voice="T" data-dir="up"/g) || []).length, 3, "低音谱 T 全部向上");
+  assert.equal((r.markup.match(/data-voice="B" data-dir="down"/g) || []).length, 3, "低音谱 B 全部向下");
+
+  // 验证同度（槽 1）与二度（槽 2）符头左右避让、宽间距（槽 0）垂直对齐
+  const chs = [...r.markup.matchAll(/<g class="ch" data-gi="(\d+)">([\s\S]*?)<\/g>/g)];
+  const headXsOf = body => [...body.matchAll(/class="nh" x="(-?[\d.]+)"/g)].map(m => +m[1]);
+  const tre0 = headXsOf(chs[0][2]);
+  const tre1 = headXsOf(chs[1][2]);
+  const tre2 = headXsOf(chs[2][2]);
+  assert.equal(tre0[0], tre0[1], "S/A 三度以上应垂直对齐");
+  assert.ok(Math.abs(tre1[0] - tre1[1]) >= 9, "SATB 同度必须左右错位避让");
+  assert.ok(Math.abs(tre2[0] - tre2[1]) >= 9, "SATB 二度必须左右错位避让");
+
+  // 验证违规红弧与中文 <title>
+  const arcs = [...r.markup.matchAll(/<path class="satb-arc"([^>]*)><title>([^<]+)<\/title><\/path>/g)];
+  assert.equal(arcs.length, 3, "平行五度(S+B 两弧) + 间距过大(A/T 一弧) = 3 条红弧");
+  assert.ok(arcs.some(a => a[1].includes('data-voice="S"') && a[2].includes("平行五度")), "含 S 声部平行五度红弧及中文解释");
+  assert.ok(arcs.some(a => a[1].includes('data-voice="B"') && a[2].includes("平行五度")), "含 B 声部平行五度红弧及中文解释");
+  assert.ok(arcs.some(a => a[1].includes('stroke-dasharray=') && a[2].includes("超过八度")), "间距过大应画虚线警示弧");
+  assert.ok(!r.markup.includes("NaN"));
+});
+
+test("四行谱 drawStack：全部槽位的级数与和弦标签清晰绘制在首行上方且不漏标", () => {
+  const meter = ML.meterOf("4/4");
+  const rows = [
+    {
+      clef: "treble", name: "S",
+      groups: [
+        { dur: 2, label: "I", notes: [{ step: 34, li: 6, nacc: 0 }] },
+        { dur: 2, label: "vi", notes: [{ step: 33, li: 5, nacc: 0 }] },
+        { dur: 2, label: "IV", notes: [{ step: 35, li: 0, nacc: 0 }] },
+        { dur: 2, label: "V7", warn: true, notes: [{ step: 34, li: 6, nacc: 0 }] },
+      ],
+    },
+    { clef: "treble", name: "A", groups: [0, 1, 2, 3].map(() => ({ dur: 2, notes: [{ step: 30, li: 2, nacc: 0 }] })) },
+    { clef: "bass", name: "T", groups: [0, 1, 2, 3].map(() => ({ dur: 2, notes: [{ step: 23, li: 2, nacc: 0 }] })) },
+    {
+      clef: "bass", name: "B",
+      groups: [
+        { dur: 2, sub: "C", notes: [{ step: 18, li: 4, nacc: 0 }] },
+        { dur: 2, sub: "Am", notes: [{ step: 19, li: 5, nacc: 0 }] },
+        { dur: 2, sub: "F", notes: [{ step: 17, li: 3, nacc: 0 }] },
+        { dur: 2, sub: "G7", notes: [{ step: 18, li: 4, nacc: 0 }] },
+      ],
+    },
+  ];
+  const r = ML.drawStack(rows, { meter, slotW: 92, scale: 1 });
+  for (const lb of ["I", "vi", "IV", "V7"]) {
+    assert.ok(r.markup.includes(`>${lb}</text>`), `四行谱缺少级数标签 ${lb}`);
+  }
+  for (const sym of ["C", "Am", "F", "G7"]) {
+    assert.ok(r.markup.includes(`>${sym}</text>`), `四行谱缺少和弦记号 ${sym}`);
+  }
+  const cnmYs = [...r.markup.matchAll(/<text class="cnm"[^>]*y="([\d.]+)"/g)].map(m => +m[1]);
+  assert.equal(cnmYs.length, 4, "4 个槽位都必须绘制和弦记号");
+  assert.ok(cnmYs.every(y => y < 35), "所有和弦记号都应清晰绘制在首行上方");
+  assert.equal((r.markup.match(/class="warn"/g) || []).length, 1, "违规红点只画一次");
+  assert.ok(!r.markup.includes("NaN"));
+});
+
+test("21-ui-staff：响应式 viewBox 与双向 MIDI 悬停高亮钩子", () => {
+  const uiCode = readFileSync(join(jsDir, "21-ui-staff.js"), "utf8");
+  const dispatched = [];
+  const cbCalls = [];
+  const makeEl = (attrs = {}) => {
+    const classes = new Set();
+    const el = {
+      attrs: Object.assign({}, attrs),
+      dataset: Object.assign({}, attrs.dataset || {}),
+      style: {},
+      classList: {
+        add: c => classes.add(c),
+        remove: c => classes.delete(c),
+        toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)),
+        contains: c => classes.has(c),
+      },
+      setAttribute: (k, v) => { el.attrs[k] = String(v); },
+      getAttribute: k => el.attrs[k],
+      querySelectorAll: () => [],
+      addEventListener: () => {},
+    };
+    return el;
+  };
+  const ch0 = makeEl({ dataset: { gi: "0", midis: "60" } });
+  const ch1 = makeEl({ dataset: { gi: "1", midis: "64" } });
+  const staffSvg = makeEl();
+  staffSvg.querySelectorAll = sel => {
+    if (sel === ".ch.hl-hover") return [ch0, ch1].filter(c => c.classList.contains("hl-hover"));
+    if (sel === ".ch[data-midis]") return [ch0, ch1];
+    return [];
+  };
+  const fakeWin = {
+    onStaffHoverMidi: (midis, on, meta) => cbCalls.push({ midis, on, meta }),
+    dispatchEvent: ev => dispatched.push(ev),
+    addEventListener: () => {},
+  };
+  const fakeDoc = { querySelector: () => null };
+  const fakeDollar = sel => (sel === "#staff" ? staffSvg : null);
+  const ui = new Function(
+    "window", "document", "$", "CustomEvent", "uiRegister",
+    uiCode + "\nreturn {applyResponsiveStaffSvg, emitStaffHoverMidi, highlightStaffMidi};"
+  )(fakeWin, fakeDoc, fakeDollar, function CustomEvent(type, init) { this.type = type; this.detail = init && init.detail; }, () => {});
+
+  ui.applyResponsiveStaffSvg(staffSvg, { W: 820, H: 140 });
+  assert.equal(staffSvg.getAttribute("viewBox"), "0 0 820 140");
+  assert.equal(staffSvg.style.maxWidth, "100%");
+  assert.equal(staffSvg.style.height, "auto");
+
+  ui.emitStaffHoverMidi([60, 64, 67], true, { source: "staff", gi: 0 });
+  assert.equal(cbCalls.length, 1);
+  assert.deepEqual(cbCalls[0].midis, [60, 64, 67]);
+  assert.equal(dispatched.length, 1);
+  assert.equal(dispatched[0].type, "ml:hover-midi");
+  assert.deepEqual(dispatched[0].detail.midis, [60, 64, 67]);
+
+  // 精确匹配与跨八度音高类回退匹配（48=C3 应点亮谱面 60=C4）
+  ui.highlightStaffMidi(48, true);
+  assert.ok(ch0.classList.contains("hl") && ch0.classList.contains("hl-hover"), "C3 悬停应联动高亮谱面 C4");
+  assert.ok(!ch1.classList.contains("hl"));
+  ui.highlightStaffMidi([], false);
+  assert.ok(!ch0.classList.contains("hl"), "移出悬停应清除高亮");
+});
+
+test("四行谱 drawStack（satb:true）：0.5 拍连续八分音符正确绘出 <polygon class='beam'> 符杠", () => {
+  const meter = ML.meterOf("4/4");
+  // 4/4 下前 4 个八分（第 1–2 拍）成第 1 组符杠，后 2 个八分（第 3 拍）成第 2 组符杠，全程走 planMeter 自动分组
+  const mkEighths = step => [
+    { dur: 0.5, notes: [{ step, li: step % 7, nacc: 0 }] },
+    { dur: 0.5, notes: [{ step: step + 1, li: (step + 1) % 7, nacc: 0 }] },
+    { dur: 0.5, notes: [{ step: step + 2, li: (step + 2) % 7, nacc: 0 }] },
+    { dur: 0.5, notes: [{ step: step + 1, li: (step + 1) % 7, nacc: 0 }] },
+    { dur: 0.5, notes: [{ step, li: step % 7, nacc: 0 }] },
+    { dur: 0.5, notes: [{ step: step + 2, li: (step + 2) % 7, nacc: 0 }] },
+  ];
+  const rows = [
+    { clef: "treble", name: "S", groups: mkEighths(33) },
+    { clef: "treble", name: "A", groups: mkEighths(30) },
+    { clef: "bass",   name: "T", groups: mkEighths(23) },
+    { clef: "bass",   name: "B", groups: mkEighths(18) },
+  ];
+  // 显式透传 satb: true（真实进行台四行谱调用方式），验证单声部行不会误落入 splitVoices 空分支丢符杠
+  const r = ML.drawStack(rows, { meter, satb: true, slotW: 92, scale: 1 });
+  const beams = r.markup.match(/<polygon class="beam"/g) || [];
+  assert.equal(beams.length, 8, "4 行 × 每行 2 组连续八分（4+2）= 8 条 <polygon class='beam'>");
+  assert.equal((r.markup.match(/class="flag"/g) || []).length, 0, "连符杠八分不应退化为孤立符尾");
+  assert.ok(!r.markup.includes("NaN"));
+});
+
+test("21-ui-staff：renderOutsideStaff 优先采用 ex.names（增六和弦 F♯ 不错拼 G♭）并区分 7 类高阶和声中文标题", () => {
+  const uiCode = readFileSync(join(jsDir, "21-ui-staff.js"), "utf8");
+  const coreCode = ["00-core-pitch.js", "01-core-scales.js", "02-core-chords.js", "03-core-theory.js", "04-core-midi.js", "08-core-rhythm.js", "20-render-staff.js"]
+    .map(f => readFileSync(join(jsDir, f), "utf8")).join("\n");
+  const els = {};
+  for (const id of ["#chordStaff", "#chordStaffKey", "#chordStaffHint", "#staff"]) {
+    els[id] = {
+      innerHTML: "", textContent: "", style: {}, dataset: {}, attrs: {},
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return this.attrs[k]; },
+      addEventListener() {},
+      querySelectorAll() { return []; },
+    };
+  }
+  const fakeWin = { addEventListener() {}, dispatchEvent() {} };
+  const fakeDoc = { querySelector() { return null; } };
+  const ui = new Function(
+    "state", "window", "document", "$", "uiRegister", "activeMode", "tonicObj",
+    coreCode + "\n" + uiCode + "\nreturn {renderOutsideStaff, parseOutsideNoteSpelling, outsideChordMeta, G};"
+  )(
+    { voicing: "7", inv: 0, spread: "close", tone: 0, A: "ion" },
+    fakeWin, fakeDoc, sel => els[sel] || null, () => {},
+    () => ML.MODES[0], () => ML.TONICS[0]
+  );
+
+  // 1. 德国增六和弦（C 调：A♭–C–E♭–F♯）必须在谱面上拼出升号（F♯），绝不拼成 G♭
+  ui.renderOutsideStaff({
+    roman: "Ger+6", symbol: "Ger+6", root: 8,
+    tones: [8, 0, 3, 6], ivs: [0, 4, 7, 10],
+    names: ["A♭", "C", "E♭", "F♯"],
+    kind: "neapolitanAug6", cat: "neapolitanAug6",
+    tip: "德国增六和弦（b6-1-b3-#4）", resolveTo: "V",
+  });
+  assert.ok(els["#chordStaff"].innerHTML.includes(ui.G.sharp), "Ger+6 的 F♯ 必须绘制升号 U+E262 而非降号 G♭");
+  assert.ok(els["#chordStaffKey"].textContent.includes("增六和弦"), "Ger+6 标题应标明增六和弦");
+  assert.ok(els["#chordStaffHint"].textContent.includes("解决至 V"));
+
+  // 2. 验证 7 类高阶和声标题准确映射，不再全部回落「借用 · 平行调」
+  const titleCases = [
+    [{ kind: "borrow", from: "同主音小调", roman: "bVI" }, "借用 · 同主音小调"],
+    [{ kind: "secondary", roman: "V7/V", target: "V" }, "副属和弦"],
+    [{ kind: "secDim", roman: "vii°7/V", ivs: [0, 3, 6, 9] }, "副导七和弦"],
+    [{ kind: "tritoneSub", roman: "SubV7", target: "I" }, "三全音代理"],
+    [{ kind: "neapolitanAug6", roman: "bII6" }, "那不勒斯六和弦"],
+    [{ kind: "modalInterchange", fromCn: "利底亚", roman: "II" }, "调式互借 · 利底亚"],
+    [{ kind: "negative", sourceRoman: "V7", roman: "iv6" }, "负和声镜像 · 原 V7"],
+  ];
+  for (const [ex, want] of titleCases) {
+    const meta = ui.outsideChordMeta(ex, "C E G", ML.MODES[0]);
+    assert.equal(meta.kindCn, want, `${ex.kind} 标题映射错误`);
+  }
 });

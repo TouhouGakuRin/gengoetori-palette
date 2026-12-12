@@ -9,8 +9,8 @@
  * 注册表放在最前面（早于 20/30 这些渲染模块），这样它们也能在文件末尾直接注册。
  */
 const UI_ORDER = [
-  "tonic", "list", "detail", "compare", "selects",
-  "morph", "map", "staff", "chordStaff", "deck", "quiz", "midiHint", "tune", "settings",
+  "tonic", "list", "detail", "selects", "compare",
+  "morph", "map", "staff", "chordStaff", "deck", "stage", "quiz", "midiHint", "tune", "settings",
 ];
 
 const UI_VIEWS = new Map();

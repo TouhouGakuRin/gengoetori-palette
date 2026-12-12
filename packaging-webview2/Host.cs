@@ -160,17 +160,20 @@ class MainForm : Form
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), APP_ID);
     }
 
-    // 真写一个探测文件，比「能不能建目录」更接近真实的写权限
+    // 真写一个探测文件，比「能不能建目录」更接近真实的写权限（带 PID/GUID 防多实例并发碰撞）
     static bool CanWrite(string dir)
     {
+        string probe = Path.Combine(dir, ".write-probe-" + Process.GetCurrentProcess().Id + "-" + Guid.NewGuid().ToString("N"));
         try
         {
-            string probe = Path.Combine(dir, ".write-probe");
             File.WriteAllText(probe, "ok");
-            File.Delete(probe);
             return true;
         }
         catch { return false; }
+        finally
+        {
+            try { if (File.Exists(probe)) File.Delete(probe); } catch { }
+        }
     }
 
     static string dataRoot = null;
@@ -278,17 +281,64 @@ class MainForm : Form
         get { return Path.Combine(Path.GetTempPath(), "gengoetori-host.log"); }
     }
 
+    const long MAX_LOG_BYTES = 1024 * 1024;
+
+    static void AppendLogLine(string path, string line)
+    {
+        try
+        {
+            FileInfo fi = new FileInfo(path);
+            if (fi.Exists && fi.Length >= MAX_LOG_BYTES)
+            {
+                string old = path + ".old";
+                try { if (File.Exists(old)) File.Delete(old); } catch { }
+                File.Move(path, old);
+            }
+        }
+        catch { }
+        File.AppendAllText(path, line, Encoding.UTF8);
+    }
+
     internal static void Log(string msg)
     {
         string line = DateTime.Now.ToString("HH:mm:ss.fff") + "  " + msg + "\r\n";
         try
         {
             Directory.CreateDirectory(DataRoot());
-            File.AppendAllText(LogFile, line, Encoding.UTF8);
+            AppendLogLine(LogFile, line);
             return;
         }
         catch { }
-        try { File.AppendAllText(TempLogFile, line, Encoding.UTF8); }
+        try { AppendLogLine(TempLogFile, line); }
+        catch { }
+    }
+
+    static string freshProfileDir = null;
+
+    static void CleanupStaleFreshProfiles()
+    {
+        try
+        {
+            string tmp = Path.GetTempPath();
+            string prefix = APP_ID + "-WebView2-";
+            foreach (string d in Directory.GetDirectories(tmp, prefix + "*"))
+            {
+                string tail = Path.GetFileName(d).Substring(prefix.Length);
+                int pid;
+                if (!int.TryParse(tail, out pid)) continue;
+                if (pid == Process.GetCurrentProcess().Id) continue;
+                bool alive = false;
+                try
+                {
+                    using (Process p = Process.GetProcessById(pid)) { alive = !p.HasExited; }
+                }
+                catch { alive = false; }
+                if (!alive)
+                {
+                    try { Directory.Delete(d, true); } catch { }
+                }
+            }
+        }
         catch { }
     }
 
@@ -309,8 +359,12 @@ class MainForm : Form
         // --fresh-profile：跳过所有旧目录，用一个本次启动独有的临时目录。
         // 上一次的窗口/浏览器进程没退干净、或安全软件锁着旧目录时，这是唯一一定能起来的路。
         if (FreshProfile())
-            return new string[] { Path.Combine(Path.GetTempPath(),
-                APP_ID + "-WebView2-" + Process.GetCurrentProcess().Id) };
+        {
+            CleanupStaleFreshProfiles();
+            freshProfileDir = Path.Combine(Path.GetTempPath(),
+                APP_ID + "-WebView2-" + Process.GetCurrentProcess().Id);
+            return new string[] { freshProfileDir };
+        }
 
         string a = Path.Combine(DataRoot(), "WebView2");
         string b = Path.Combine(LocalRoot(), "WebView2");
@@ -339,6 +393,9 @@ class MainForm : Form
     static void ShowFatal(string headline, string body, bool offerFresh)
     {
         using (Form f = new Form())
+        using (Font bodyFont = new Font("Microsoft YaHei UI", 9f))
+        using (Font headFont = new Font("Microsoft YaHei UI", 11f, FontStyle.Bold))
+        using (Font monoFont = new Font("Consolas", 9f))
         {
             f.Text = "幻歌鸟调色盘";
             f.StartPosition = FormStartPosition.CenterScreen;
@@ -346,13 +403,13 @@ class MainForm : Form
             f.MinimumSize = new Size(480, 320);
             f.BackColor = ColorTranslator.FromHtml("#14181e");
             f.ForeColor = ColorTranslator.FromHtml("#d8dee9");
-            f.Font = new Font("Microsoft YaHei UI", 9f);
+            f.Font = bodyFont;
 
             Label head = new Label();
             head.Text = headline;
             head.Dock = DockStyle.Top;
             head.Height = 34;
-            head.Font = new Font("Microsoft YaHei UI", 11f, FontStyle.Bold);
+            head.Font = headFont;
             head.ForeColor = Color.White;
             head.Padding = new Padding(12, 8, 12, 0);
 
@@ -364,7 +421,7 @@ class MainForm : Form
             text.BackColor = ColorTranslator.FromHtml("#0f1318");
             text.ForeColor = ColorTranslator.FromHtml("#c8d0da");
             text.BorderStyle = BorderStyle.FixedSingle;
-            text.Font = new Font("Consolas", 9f);
+            text.Font = monoFont;
             text.Text = body;
 
             Panel pad = new Panel();
@@ -469,6 +526,36 @@ class MainForm : Form
         FormClosing += OnClosing;
     }
 
+    const int WM_DPICHANGED = 0x02E0;
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WM_DPICHANGED)
+        {
+            int newDpi = (int)(m.WParam.ToInt64() & 0xFFFF);
+            if (newDpi > 0)
+            {
+                float s = newDpi / 96f;
+                Rectangle wa = Screen.FromHandle(Handle).WorkingArea;
+                int minW = Math.Min((int)(900 * s), Math.Max(480, wa.Width - 80));
+                int minH = Math.Min((int)(620 * s), Math.Max(360, wa.Height - 80));
+                MinimumSize = new Size(minW, minH);
+            }
+        }
+        base.WndProc(ref m);
+    }
+
+    void ReplaceWebViewControl()
+    {
+        WebView2 v = new WebView2();
+        v.Dock = DockStyle.Fill;
+        v.DefaultBackgroundColor = ColorTranslator.FromHtml("#14181e");
+        Controls.Remove(view);
+        try { view.Dispose(); } catch { }
+        view = v;
+        Controls.Add(v);
+    }
+
     async void OnLoad(object sender, EventArgs e)
     {
         Log("== start, exe=" + Application.ExecutablePath + " app=" + AppDir);
@@ -484,20 +571,10 @@ class MainForm : Form
         string[] tries = UserDataCandidates();
         Exception lastError = null;
         bool ok = false;
-        string usedDir = "";
         List<string> tried = new List<string>();
 
         foreach (string dir in tries)
         {
-            // Ensure 失败过的控件不能复用，每次都换一个新的
-            WebView2 v = new WebView2();
-            v.Dock = DockStyle.Fill;
-            v.DefaultBackgroundColor = ColorTranslator.FromHtml("#14181e");
-            Controls.Remove(view);
-            try { view.Dispose(); } catch { }
-            view = v;
-            Controls.Add(v);
-
             try
             {
                 Log("try userdata=" + dir);
@@ -509,16 +586,17 @@ class MainForm : Form
                     Log("! mkdir failed " + dir + " :: " + mex.Message);
                     if (!ok && lastError == null) lastError = mex;
                 }
-                // 同一目录偶发被安全软件短暂锁住，等半秒重试两次通常就过去了
+                // 同一目录偶发被安全软件短暂锁住，等半秒重试两次通常就过去了；
+                // Ensure 失败过的控件不能复用，每次尝试都换新控件。
                 for (int attempt = 1; attempt <= 3 && !ok; attempt++)
                 {
+                    ReplaceWebViewControl();
                     try
                     {
                         CoreWebView2Environment env =
                             await CoreWebView2Environment.CreateAsync(null, dir, null);
-                        await v.EnsureCoreWebView2Async(env);
+                        await view.EnsureCoreWebView2Async(env);
                         ok = true;
-                        usedDir = dir;
                         lastError = null;
                         Log("core ready, userdata=" + dir + (attempt > 1 ? " (retry " + attempt + ")" : ""));
                     }
@@ -595,104 +673,242 @@ class MainForm : Form
             return;
         }
 
-        CoreWebView2 core = view.CoreWebView2;
-        core.SetVirtualHostNameToFolderMapping(HOST, AppDir, CoreWebView2HostResourceAccessKind.Allow);
-        core.Settings.AreDefaultContextMenusEnabled = false;   // 右键菜单是浏览器味最重的一样东西
-        core.Settings.AreDevToolsEnabled = true;
-        core.Settings.IsStatusBarEnabled = false;
-        core.Settings.IsSwipeNavigationEnabled = false;
-        core.Settings.AreBrowserAcceleratorKeysEnabled = false;
-        core.DownloadStarting += OnDownload;
-        core.NewWindowRequested += OnNewWindow;
-        core.DocumentTitleChanged += OnTitle;
-
-        view.CoreWebView2.NavigationCompleted += (s, ev) =>
+        try
         {
-            Log(ev.IsSuccess ? "navigation ok" : ("! navigation failed :: " + ev.WebErrorStatus));
-            if (!ev.IsSuccess) return;
-            try
-            {
-                // 页面拿这两个值在设置里显示真实落盘位置与模式，不靠猜
-                string js = "window.__ML_DATA_ROOT__=" + JsonString(DataRoot()) +
+            CoreWebView2 core = view.CoreWebView2;
+            core.SetVirtualHostNameToFolderMapping(HOST, AppDir, CoreWebView2HostResourceAccessKind.Allow);
+            core.Settings.AreDefaultContextMenusEnabled = false;   // 右键菜单是浏览器味最重的一样东西
+            core.Settings.AreDevToolsEnabled = true;
+            core.Settings.IsStatusBarEnabled = false;
+            core.Settings.IsSwipeNavigationEnabled = false;
+            core.Settings.AreBrowserAcceleratorKeysEnabled = false;
+            core.NavigationStarting += OnNavigationStarting;
+            core.DownloadStarting += OnDownload;
+            core.NewWindowRequested += OnNewWindow;
+            core.DocumentTitleChanged += OnTitle;
+            core.PermissionRequested += OnPermissionRequested;
+
+            // 在页面任何内联脚本执行前注入真实落盘位置与模式，确保首轮 init() 就能读到
+            string bootJs = "window.__ML_DATA_ROOT__=" + JsonString(DataRoot()) +
                             ";window.__ML_PORTABLE__=" + (PortableRequested() && !portableFallback ? "true" : "false") + ";";
-                core.ExecuteScriptAsync(js);
-            }
-            catch { }
-        };
-        view.Source = new Uri(START_URL);
-        Log("navigating to " + START_URL);
-        // 页面自己会按 WebView2 的 rasterization scale 渲染；宿主 DPI 感知后这里不用再管
-        view.Focus();
+            await core.AddScriptToExecuteOnDocumentCreatedAsync(bootJs);
+
+            core.NavigationCompleted += (s, ev) =>
+            {
+                Log(ev.IsSuccess ? "navigation ok" : ("! navigation failed :: " + ev.WebErrorStatus));
+                if (!ev.IsSuccess) return;
+                try
+                {
+                    if (view == null || view.IsDisposed || view.CoreWebView2 == null) return;
+                    Uri curUri;
+                    if (!IsAppLocalUri(view.CoreWebView2.Source, out curUri)) return;
+                    core.ExecuteScriptAsync(bootJs);
+                }
+                catch { }
+            };
+            view.Source = new Uri(START_URL);
+            Log("navigating to " + START_URL);
+            // 页面自己会按 WebView2 的 rasterization scale 渲染；宿主 DPI 感知后这里不用再管
+            view.Focus();
+        }
+        catch (Exception ex)
+        {
+            Log("! post-init failed :: " + ex.ToString());
+            ShowFatal("界面初始化失败", ex.ToString().Replace("\r\n", "\n").Replace("\n", "\r\n"), true);
+            Close();
+        }
+    }
+
+    static bool IsAppLocalUri(string raw, out Uri uri)
+    {
+        uri = null;
+        if (string.IsNullOrEmpty(raw)) return false;
+        if (!Uri.TryCreate(raw, UriKind.Absolute, out uri)) return false;
+        return string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(uri.Host, HOST, StringComparison.OrdinalIgnoreCase)
+            && uri.IsDefaultPort;
+    }
+
+    static bool IsSafeExternalUri(string raw, out Uri uri)
+    {
+        uri = null;
+        if (string.IsNullOrEmpty(raw)) return false;
+        if (!Uri.TryCreate(raw, UriKind.Absolute, out uri)) return false;
+        return string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase);
+    }
+
+    static void OpenExternalUri(Uri uri)
+    {
+        try
+        {
+            ProcessStartInfo psi = new ProcessStartInfo(uri.AbsoluteUri);
+            psi.UseShellExecute = true;
+            Process.Start(psi);
+        }
+        catch (Exception ex)
+        {
+            Log("! open external failed :: " + ex.Message);
+        }
+    }
+
+    void OnNavigationStarting(object sender, CoreWebView2NavigationStartingEventArgs e)
+    {
+        Uri u;
+        if (IsAppLocalUri(e.Uri, out u)) return;
+        e.Cancel = true;
+        if (IsSafeExternalUri(e.Uri, out u))
+        {
+            OpenExternalUri(u);
+        }
+        else
+        {
+            Log("! blocked navigation uri :: " + e.Uri);
+        }
     }
 
     void OnTitle(object sender, object e)
     {
+        if (view == null || view.IsDisposed || view.CoreWebView2 == null) return;
         string t = view.CoreWebView2.DocumentTitle;
         Text = string.IsNullOrEmpty(t) ? "幻歌鸟调色盘" : t;
     }
 
     void OnNewWindow(object sender, CoreWebView2NewWindowRequestedEventArgs e)
     {
-        // 站外链接交给系统浏览器，站内的在新窗口里开不了就原地导航
+        // 站外仅放行 http/https 交给系统浏览器，站内原地导航，其余危险协议一律拦截
         e.Handled = true;
         try
         {
-            if (e.Uri.StartsWith("https://" + HOST + "/", StringComparison.OrdinalIgnoreCase))
+            Uri u;
+            if (IsAppLocalUri(e.Uri, out u))
             {
-                view.Source = new Uri(e.Uri);
+                view.Source = u;
+            }
+            else if (IsSafeExternalUri(e.Uri, out u))
+            {
+                OpenExternalUri(u);
             }
             else
             {
-                System.Diagnostics.Process.Start(e.Uri);
+                Log("! blocked new window uri :: " + e.Uri);
             }
         }
         catch { }
     }
 
-    void OnDownload(object sender, CoreWebView2DownloadStartingEventArgs e)
+    void OnPermissionRequested(object sender, CoreWebView2PermissionRequestedEventArgs e)
     {
-        string suggested = e.ResultFilePath;
-        string ext = Path.GetExtension(suggested);
-        string name = Path.GetFileName(suggested);
-        if (string.IsNullOrEmpty(name)) name = "幻歌鸟调色盘-导出" + ext;
-
         try
         {
-            using (SaveFileDialog dlg = new SaveFileDialog())
+            Uri u;
+            // 最小权限白名单：仅对受信任站内来源（app.local）放行 WebMIDI 权限，其余（含未知/未定义与站外权限）一律显式拒绝
+            if (IsAppLocalUri(e.Uri, out u)
+                && e.PermissionKind == CoreWebView2PermissionKind.MidiSystemExclusiveMessages)
             {
-                dlg.Title = "保存";
-                dlg.FileName = name;
-                dlg.InitialDirectory = LastExportDir();
-                if (string.Equals(ext, ".svg", StringComparison.OrdinalIgnoreCase))
-                    dlg.Filter = "SVG 矢量图 (*.svg)|*.svg|所有文件 (*.*)|*.*";
-                else if (string.Equals(ext, ".png", StringComparison.OrdinalIgnoreCase))
-                    dlg.Filter = "PNG 图片 (*.png)|*.png|所有文件 (*.*)|*.*";
-                else if (string.Equals(ext, ".mid", StringComparison.OrdinalIgnoreCase))
-                    dlg.Filter = "MIDI 文件 (*.mid)|*.mid|所有文件 (*.*)|*.*";
-                else
-                    dlg.Filter = "所有文件 (*.*)|*.*";
-
-                if (dlg.ShowDialog(this) == DialogResult.OK)
-                {
-                    e.ResultFilePath = dlg.FileName;
-                    e.Handled = true;
-                    RememberExportDir(Path.GetDirectoryName(dlg.FileName));
-                }
-                else
-                {
-                    e.Cancel = true;
-                    e.Handled = true;
-                }
+                e.State = CoreWebView2PermissionState.Allow;
+                e.Handled = true;
+                Log("allowed permission " + e.PermissionKind + " for " + e.Uri);
+                return;
             }
+            e.State = CoreWebView2PermissionState.Deny;
+            e.Handled = true;
+            Log("! denied permission " + e.PermissionKind + " for " + e.Uri);
         }
         catch (Exception ex)
         {
-            Log("! save dialog failed :: " + ex.Message);
-            e.Cancel = true;
-            e.Handled = true;
-            MessageBox.Show("保存对话框打不开：" + ex.Message +
-                "\n\n可以先在浏览器版里导出，功能一样。", "幻歌鸟调色盘",
-                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            Log("! permission request failed :: " + ex.Message);
+            try { e.State = CoreWebView2PermissionState.Deny; e.Handled = true; } catch { }
+        }
+    }
+
+    void OnDownload(object sender, CoreWebView2DownloadStartingEventArgs e)
+    {
+        CoreWebView2Deferral deferral = e.GetDeferral();
+        string suggested = "";
+        try { suggested = e.ResultFilePath; } catch { }
+
+        if (IsDisposed || Disposing || !IsHandleCreated)
+        {
+            try { e.Cancel = true; e.Handled = true; } catch { }
+            try { deferral.Complete(); } catch { }
+            return;
+        }
+
+        try
+        {
+            BeginInvoke((MethodInvoker)delegate
+            {
+                try
+                {
+                    if (IsDisposed || Disposing)
+                    {
+                        e.Cancel = true;
+                        e.Handled = true;
+                        return;
+                    }
+
+                    string ext = Path.GetExtension(suggested);
+                    string name = Path.GetFileName(suggested);
+                    if (string.IsNullOrEmpty(name)) name = "幻歌鸟调色盘-导出" + ext;
+
+                    using (SaveFileDialog dlg = new SaveFileDialog())
+                    {
+                        dlg.Title = "保存";
+                        dlg.FileName = name;
+                        dlg.InitialDirectory = LastExportDir();
+                        if (string.Equals(ext, ".svg", StringComparison.OrdinalIgnoreCase))
+                            dlg.Filter = "SVG 矢量图 (*.svg)|*.svg|所有文件 (*.*)|*.*";
+                        else if (string.Equals(ext, ".png", StringComparison.OrdinalIgnoreCase))
+                            dlg.Filter = "PNG 图片 (*.png)|*.png|所有文件 (*.*)|*.*";
+                        else if (string.Equals(ext, ".mid", StringComparison.OrdinalIgnoreCase))
+                            dlg.Filter = "MIDI 文件 (*.mid)|*.mid|所有文件 (*.*)|*.*";
+                        else if (string.Equals(ext, ".json", StringComparison.OrdinalIgnoreCase))
+                            dlg.Filter = "JSON 备份文件 (*.json)|*.json|所有文件 (*.*)|*.*";
+                        else if (string.Equals(ext, ".musicxml", StringComparison.OrdinalIgnoreCase))
+                            dlg.Filter = "MusicXML 乐谱 (*.musicxml)|*.musicxml|XML 文件 (*.xml)|*.xml|所有文件 (*.*)|*.*";
+                        else if (string.Equals(ext, ".xml", StringComparison.OrdinalIgnoreCase))
+                            dlg.Filter = "XML 文件 (*.xml)|*.xml|MusicXML 乐谱 (*.musicxml)|*.musicxml|所有文件 (*.*)|*.*";
+                        else
+                            dlg.Filter = "所有文件 (*.*)|*.*";
+
+                        if (dlg.ShowDialog(this) == DialogResult.OK)
+                        {
+                            e.ResultFilePath = dlg.FileName;
+                            e.Handled = true;
+                            RememberExportDir(Path.GetDirectoryName(dlg.FileName));
+                        }
+                        else
+                        {
+                            e.Cancel = true;
+                            e.Handled = true;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log("! save dialog failed :: " + ex.Message);
+                    try { e.Cancel = true; e.Handled = true; } catch { }
+                    try
+                    {
+                        if (!IsDisposed && !Disposing)
+                            MessageBox.Show("保存对话框打不开：" + ex.Message +
+                                "\n\n可以先在浏览器版里导出，功能一样。", "幻歌鸟调色盘",
+                                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
+                    catch { }
+                }
+                finally
+                {
+                    try { deferral.Complete(); } catch { }
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            Log("! begin invoke download failed :: " + ex.Message);
+            try { e.Cancel = true; e.Handled = true; } catch { }
+            try { deferral.Complete(); } catch { }
         }
     }
 
@@ -750,7 +966,8 @@ class MainForm : Form
         if (!fullscreen)
         {
             lastState = WindowState;
-            lastBounds = Bounds;
+            lastBounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+            if (WindowState == FormWindowState.Maximized) WindowState = FormWindowState.Normal;
             FormBorderStyle = FormBorderStyle.None;
             WindowState = FormWindowState.Maximized;
             fullscreen = true;
@@ -758,8 +975,9 @@ class MainForm : Form
         else
         {
             FormBorderStyle = FormBorderStyle.Sizable;
-            WindowState = lastState;
-            Bounds = lastBounds;
+            WindowState = FormWindowState.Normal;
+            Bounds = ClampToScreen(lastBounds);
+            if (lastState == FormWindowState.Maximized) WindowState = FormWindowState.Maximized;
             fullscreen = false;
         }
     }
@@ -774,34 +992,48 @@ class MainForm : Form
             {
                 int x, y, w, h;
                 if (int.TryParse(p[0], out x) && int.TryParse(p[1], out y) &&
-                    int.TryParse(p[2], out w) && int.TryParse(p[3], out h))
+                    int.TryParse(p[2], out w) && int.TryParse(p[3], out h) &&
+                    w > 0 && h > 0)
                 {
-                    // 信任存档尺寸：MinimumSize 在构造里已设好，WinForms 会自己夹；
-                    // 不再强制抬到 900×620 的 DPI 倍数，小屏用户上次的窄窗口不该被撑大。
                     Rectangle r = new Rectangle(x, y, w, h);
+                    Screen target = BestScreenFor(r);
+                    Rectangle wa = target.WorkingArea;
+                    if (MinimumSize.Width > wa.Width || MinimumSize.Height > wa.Height)
+                    {
+                        MinimumSize = new Size(
+                            Math.Min(MinimumSize.Width, Math.Max(320, wa.Width)),
+                            Math.Min(MinimumSize.Height, Math.Max(240, wa.Height)));
+                    }
+                    StartPosition = FormStartPosition.Manual;
                     // 换屏、拔掉副屏、改缩放之后，旧坐标可能落在屏幕外——一律夹回可见区域
                     Bounds = ClampToScreen(r);
                 }
-                if (p[4] == "1") WindowState = FormWindowState.Maximized;
+                if (p[4].Trim() == "1") WindowState = FormWindowState.Maximized;
             }
         }
         catch { }
     }
 
-    // 屏幕已经不在（拔了副屏）时回到主屏；窗口比工作区大时缩到工作区，标题栏永远留在屏幕里
-    static Rectangle ClampToScreen(Rectangle r)
+    static Screen BestScreenFor(Rectangle r)
     {
         Screen best = Screen.PrimaryScreen;
-        int bestArea = -1;
+        int bestArea = 0;
         foreach (Screen s in Screen.AllScreens)
         {
             Rectangle hit = Rectangle.Intersect(s.WorkingArea, r);
             int area = hit.Width * hit.Height;
             if (area > bestArea) { bestArea = area; best = s; }
         }
+        return best;
+    }
+
+    // 屏幕已经不在（拔了副屏）时回到主屏；窗口比工作区大时缩到工作区，标题栏永远留在屏幕里
+    static Rectangle ClampToScreen(Rectangle r)
+    {
+        Screen best = BestScreenFor(r);
         Rectangle wa = best.WorkingArea;
-        r.Width = Math.Min(r.Width, wa.Width);
-        r.Height = Math.Min(r.Height, wa.Height);
+        r.Width = Math.Min(Math.Max(1, r.Width), wa.Width);
+        r.Height = Math.Min(Math.Max(1, r.Height), wa.Height);
         r.X = Math.Min(Math.Max(r.X, wa.Left), wa.Right - r.Width);
         r.Y = Math.Min(Math.Max(r.Y, wa.Top), wa.Bottom - r.Height);
         return r;
@@ -811,10 +1043,11 @@ class MainForm : Form
     {
         try
         {
-            Rectangle r = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+            Rectangle r = fullscreen ? lastBounds : (WindowState == FormWindowState.Normal ? Bounds : RestoreBounds);
+            FormWindowState savedState = fullscreen ? lastState : WindowState;
             string line = string.Format("{0},{1},{2},{3},{4}",
                 r.X, r.Y, r.Width, r.Height,
-                WindowState == FormWindowState.Maximized ? "1" : "0");
+                savedState == FormWindowState.Maximized ? "1" : "0");
             File.WriteAllText(StateFile, line, Encoding.UTF8);
         }
         catch { }
@@ -824,5 +1057,9 @@ class MainForm : Form
     {
         SaveState();
         try { view.Dispose(); } catch { }
+        if (!string.IsNullOrEmpty(freshProfileDir))
+        {
+            try { Directory.Delete(freshProfileDir, true); } catch { }
+        }
     }
 }

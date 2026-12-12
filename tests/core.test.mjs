@@ -29,8 +29,9 @@ export function loadCore(stateOver) {
   const factory = new Function(
     "state",
     code +
-      "\nreturn {MODES,TONICS,spell,chordOf,chordVoicing,chordDegrees,chordSize,distance,brightness," +
-      "pentaMode,PENTA_NAMES,PENTA_BASE,PENTA_IDS,bestKeySig,keySigName,tritones,buildMidi,octaveFor,noteName,INV_LABEL,IONIAN,degLabel,sizeCap,chordDegreeMax};"
+      "\nreturn {MODES,TONICS,spell,chordOf,chordVoicing,chordDegrees,chordSize,distance,brightness,brightScore,charNotes," +
+      "pentaMode,PENTA_NAMES,PENTA_BASE,PENTA_IDS,PENTA_PRESETS,BEGINNER_GROUPS,beginnerGroupOf,identifyChord," +
+      "bestKeySig,keySigName,tritones,buildMidi,vlq,TPQ,octaveFor,midiName,noteName,INV_LABEL,IONIAN,degLabel,sizeCap,chordDegreeMax,symbolOf};"
   );
   return factory(Object.assign({}, stateStub, stateOver));
 }
@@ -157,38 +158,66 @@ test("亮度：按变化音数量单调（仅七声）", () => {
   }
 });
 
-test("MIDI：format 0、单轨、音数匹配", () => {
-  const notes = [{ m: 60, beat: 0, dur: 1 }, { m: 64, beat: 1, dur: 1 }, { m: 67, beat: 2, dur: 2 }];
+test("MIDI：format 0、单轨、音数与时间戳匹配", () => {
+  const notes = [
+    { m: 60, t: 0, d: 480, v: 96 },
+    { m: 64, t: 480, d: 480, v: 96 },
+    { m: 67, t: 960, d: 960, v: 96 },
+  ];
   const bytes = ML.buildMidi(notes, 96, "test");
   assert.equal(String.fromCharCode(...bytes.slice(0, 4)), "MThd");
   assert.equal(bytes[9], 0); // format 0
   assert.equal(bytes[11], 1); // 1 轨
   const ev = parseTrack(bytes);
-  const on = ev.filter(e => e.hi === 0x90 && e.data[1] > 0).length;
-  const off = ev.filter(e => e.hi === 0x80).length;
-  assert.equal(on, notes.length, "note-on 数量");
-  assert.equal(off, notes.length, "note-off 数量");
-  // 每个 note-on 的音高要对
-  assert.deepEqual(ev.filter(e => e.hi === 0x90).map(e => e.data[0]), notes.map(n => n.m));
+  const on = ev.filter(e => e.hi === 0x90 && e.data[1] > 0);
+  const off = ev.filter(e => e.hi === 0x80);
+  assert.equal(on.length, notes.length, "note-on 数量");
+  assert.equal(off.length, notes.length, "note-off 数量");
+  assert.deepEqual(on.map(e => e.data[0]), notes.map(n => n.m));
+  assert.deepEqual(on.map(e => e.tick), [0, 480, 960], "note-on 绝对 tick 应对齐");
+  assert.deepEqual(off.map(e => e.tick), [480, 960, 1920], "note-off 绝对 tick 应对齐");
 });
 
-// 极简 SMF 事件扫描：够验证 status 与数据，不处理多字节长度（本工程不会出现）
+test("MIDI：边界钳制（音高/力度/BPM/缺省轨名/超大 VLQ）与可选拍号元事件", () => {
+  assert.deepEqual(ML.vlq(0x100000000), [0xff, 0xff, 0xff, 0x7f], "超大数不死循环且夹到 28-bit 上限");
+  const bytes = ML.buildMidi(
+    [{ m: -5, t: -10, d: 480.6, v: 200 }, { m: 140, t: 480.4, d: 240, v: 96 }],
+    0,
+    undefined,
+    { meter: { beats: 3, unit: 4 } }
+  );
+  const ev = parseTrack(bytes);
+  const on = ev.filter(e => e.hi === 0x90);
+  assert.deepEqual(on.map(e => e.data[0]), [0, 127], "音高应钳在 0..127");
+  assert.deepEqual(on.map(e => e.data[1]), [127, 96], "力度应钳在 1..127");
+  // 检查包含 3/4 拍号元事件 FF 58 04 03 02 18 08
+  const hasTs = bytes.some((_, i) =>
+    bytes[i] === 0xff && bytes[i + 1] === 0x58 && bytes[i + 2] === 0x04 && bytes[i + 3] === 3 && bytes[i + 4] === 2
+  );
+  assert.equal(hasTs, true, "应写出 3/4 拍号元事件");
+});
+
+// 极简 SMF 事件扫描：带绝对 tick 与多字节元事件长度解析
 function parseTrack(bytes) {
   const tag = [0x4d, 0x54, 0x72, 0x6b];
   let i = 0;
   for (; i < bytes.length - 4; i++) {
     if (tag.every((b, k) => bytes[i + k] === b)) break;
   }
-  let p = i + 8;
+  let p = i + 8, tick = 0;
   const out = [];
+  const readVlq = () => {
+    let v = 0, b;
+    do { b = bytes[p++]; v = (v << 7) | (b & 0x7f); } while (b & 0x80);
+    return v;
+  };
   while (p < bytes.length) {
-    let b;
-    do { b = bytes[p++]; } while (b & 0x80); // 跳过 delta
+    tick += readVlq();
     const st = bytes[p];
     if (st === 0xff) {
       p++;
       const type = bytes[p++];
-      const len = bytes[p++];
+      const len = readVlq();
       p += len;
       if (type === 0x2f) break;
       continue;
@@ -196,7 +225,7 @@ function parseTrack(bytes) {
     p++;
     const hi = st & 0xf0;
     const n = hi === 0xc0 || hi === 0xd0 ? 1 : 2;
-    out.push({ hi, data: bytes.slice(p, p + n) });
+    out.push({ tick, hi, data: bytes.slice(p, p + n) });
     p += n;
   }
   return out;
@@ -334,18 +363,25 @@ test("MIDI：超过 127 字节的中文轨道名用 VLQ 记长度（不能截断
 
 /* ---------------- 五声偏音（pentaMode） ---------------- */
 
-test("pentaMode：同时加清角与变宫，音集与阶名都是清乐商调，英文名把两个偏音都列出", () => {
+test("pentaMode：同时加清角与变宫，音集与阶名都是清乐商调，英文名与旋宫属性准确", () => {
   const penS = ML.MODES.find(m => m.id === "penS");
+  const penG = ML.MODES.find(m => m.id === "penG");
   const v = ML.pentaMode(penS, { rot: 1, b4: 5, b7: 11 });
   assert.deepEqual(v.pcs, [0, 2, 3, 5, 7, 9, 10], "商调式+清角+变宫应为 C D Eb F G A Bb");
   assert.equal(v.degNames.join(""), "商角清角徵羽变宫宫");
-  assert.ok(v.n.includes("BianZhi"), `英文名应含 BianZhi：${v.n}`);
-  assert.ok(v.n.includes("BianGong"), `英文名应含 BianGong：${v.n}`);
-  // 单独加一个偏音时英文名照旧
-  const only4 = ML.pentaMode(penS, { rot: 1, b4: 5 });
-  assert.ok(only4.n.includes("BianZhi") && !only4.n.includes("BianGong"), only4.n);
-  const only7 = ML.pentaMode(penS, { rot: 1, b7: 11 });
-  assert.ok(only7.n.includes("BianGong") && !only7.n.includes("BianZhi"), only7.n);
+  assert.ok(v.n.includes("QingJue"), `清角英文名应含 QingJue：${v.n}`);
+  assert.ok(v.n.includes("BianGong"), `变宫英文名应含 BianGong：${v.n}`);
+  assert.equal(v.colorKey, "m", "加双偏音变成多利亚七声后色彩应为小调");
+  // 变徵(6) + 闰(10) 英文名各自准确
+  const bz = ML.pentaMode(penG, { rot: 0, b4: 6, b7: 10 });
+  assert.ok(bz.n.includes("BianZhi") && bz.n.includes("Run"), bz.n);
+  // 宫+清角+闰 = 混合利底亚七声，色彩应为属色彩 D
+  const mix7 = ML.pentaMode(penG, { rot: 0, b4: 5, b7: 10 });
+  assert.equal(mix7.colorKey, "D", "宫+清角+闰应为属色彩 D");
+  // 旋宫换主音必须同步更新 pentRot 与色彩
+  const jue = ML.pentaMode(penG, { rot: 2 });
+  assert.equal(jue.pentRot, 2, "pentRot 必须更新为新旋宫号");
+  assert.equal(jue.colorKey, "m", "角调式色彩应为小调 m");
 });
 
 /* ---------------- 五声五度叠置：筹码与进行台槽位必须取同一组音 ---------------- */
@@ -384,10 +420,181 @@ test("distance：pct 不超过 100（全音阶两种移位这种极端对也要�
 
 /* ---------------- octaveFor 覆盖 0 组 ---------------- */
 
-test("octaveFor：低音区的 A0/B0 也能标对八度，不再被挤进第 1 组", () => {
-  assert.equal(ML.octaveFor(9, 21), 0, "A0=midi21 应是第 0 组");
-  assert.equal(ML.octaveFor(11, 23), 0, "B0=midi23 应是第 0 组");
-  assert.equal(ML.octaveFor(0, 24), 1, "C1=midi24 应是第 1 组");
-  assert.equal(ML.octaveFor(0, 60), 4, "C4=midi60 应是第 4 组");
-  assert.equal(ML.octaveFor(4, 76), 5, "E5=midi76 应是第 5 组");
+test("octaveFor：低音区的 A0/B0 也能标对八度，且越界 li 不静默归零", () => {
+  assert.equal(ML.octaveFor(5, 21), 0, "A0(li=5, midi=21) 应是第 0 组");
+  assert.equal(ML.octaveFor(6, 23), 0, "B0(li=6, midi=23) 应是第 0 组");
+  assert.equal(ML.octaveFor(0, 24), 1, "C1(li=0, midi=24) 应是第 1 组");
+  assert.equal(ML.octaveFor(0, 60), 4, "C4(li=0, midi=60) 应是第 4 组");
+  assert.equal(ML.octaveFor(2, 76), 5, "E5(li=2, midi=76) 应是第 5 组");
+  assert.equal(ML.octaveFor(9, 81), 5, "越界 li 应回退 MIDI 自然八度而非 0");
+  assert.equal(ML.midiName(-1), "B-2", "负数 MIDI 应取正模不产出 undefined");
+});
+
+/* ---------------- Wave 2 核心乐理与算法回归 ---------------- */
+
+test("对称音阶：梅西安 6/7 号满足平移对称，匈牙利大调为通行音集", () => {
+  const mes6 = ML.MODES.find(m => m.id === "mes6");
+  const mes7 = ML.MODES.find(m => m.id === "mes7");
+  const hungM = ML.MODES.find(m => m.id === "hungM");
+  assert.deepEqual(mes6.pcs, [0, 2, 4, 5, 6, 8, 10, 11]);
+  assert.ok(mes6.tags.includes("对称"), "梅西安 6 号必须对称");
+  assert.deepEqual(mes7.pcs, [0, 1, 2, 3, 5, 6, 7, 8, 9, 11]);
+  assert.ok(mes7.tags.includes("对称"), "梅西安 7 号必须对称");
+  assert.deepEqual(hungM.pcs, [0, 3, 4, 6, 7, 9, 10]);
+  assert.equal(ML.charNotes(hungM).refName, "大调");
+  assert.deepEqual(ML.charNotes(hungM).pcs, [3, 6, 10]);
+});
+
+test("非七声亮度：♯4 增亮、♭2 变暗（修复死代码）", () => {
+  const mix = ML.MODES.find(m => m.id === "mix");
+  const bopd = ML.MODES.find(m => m.id === "bopd");
+  const wt0 = ML.MODES.find(m => m.id === "wt0");
+  assert.ok(bopd.bright > mix.bright, `Bebop 属♯4(${bopd.bright}) 应比混合利底亚(${mix.bright})更亮`);
+  assert.equal(wt0.bright, -1, "全音阶含 #4(+1)/b6(-1)/b7(-1) 亮度应为 -1");
+});
+
+test("五度叠置 + 三和弦开关：chordVoicing/chordDegrees 与 chordOf 音数一致，日本五声不截断", () => {
+  const Q3 = loadCore({ pentaChord: "quintal", voicing: "3", A: "penG" });
+  const penG = Q3.MODES.find(m => m.id === "penG");
+  assert.equal(Q3.chordOf(penG, 0).tones.length, 3);
+  assert.equal(Q3.chordVoicing(penG, 0).n, 3, "无参 chordVoicing 必须遵循 state.voicing='3'");
+  assert.equal(Q3.chordDegrees(0, undefined, penG).length, 3);
+  for (const id of ["in", "hira", "iwato"]) {
+    const m = Q3.MODES.find(x => x.id === id);
+    for (let i = 0; i < 5; i++) {
+      assert.equal(Q3.chordDegrees(i, "7", m, 4).length, 4, `${id}[${i}] 请求 4 音应返回 4 音`);
+      assert.equal(Q3.chordDegrees(i, "7", m, 2).length, 2, `${id}[${i}] 请求 2 音应返回 2 音`);
+    }
+  }
+});
+
+test("symbolOf：未收录四音和弦不再错误追加 '+' 增和弦记号", () => {
+  assert.equal(ML.symbolOf([0, 2, 7, 9]), "6sus2");
+  assert.equal(ML.symbolOf([0, 3, 6, 11]), "dim(maj7)");
+  assert.equal(ML.symbolOf([0, 3, 6, 8]), "dim(b13)");
+  assert.equal(ML.symbolOf([0, 4, 7, 8]), "(addb13)");
+  assert.equal(ML.symbolOf([0, 4, 6, 11]), "(b5·M7)");
+  assert.equal(ML.symbolOf([0, 2, 6, 10]), "dim(sus2·b7)");
+});
+
+test("纯函数健壮性：脱离全局 state 调用 chordOf / chordVoicing / distance 不抛错", () => {
+  const code = CORE.map(f => readFileSync(join(jsDir, f), "utf8")).join("\n");
+  const Pure = new Function(code + "\nreturn {MODES,chordOf,chordVoicing,chordDegrees,chordSize,distance,identifyChord};")();
+  const ion = Pure.MODES.find(m => m.id === "ion"), dor = Pure.MODES.find(m => m.id === "dor");
+  const penG = Pure.MODES.find(m => m.id === "penG");
+  assert.equal(Pure.chordOf(ion, 0).sym, "maj7");
+  assert.equal(Pure.chordVoicing(ion, 0).n, 4);
+  assert.ok(Pure.distance(ion, dor).score > 0);
+  // 通过 opts 传 pentaChord 脱离全局 state 也能准确生成五度叠置
+  assert.deepEqual(Pure.chordOf(penG, 0, "7", undefined, { pentaChord: "quintal" }).tones, [0, 7, 2, 9]);
+  assert.equal(Pure.chordSize(penG, "3", { pentaChord: "quintal" }), 3);
+  assert.equal(Pure.identifyChord([60, 64, 67], 0).symbol, "C");
+});
+
+/* ---------------- v2.0 PENTA_PRESETS / BEGINNER_GROUPS / identifyChord ---------------- */
+
+test("PENTA_PRESETS：雅乐/清乐/燕乐三七声预设与 pentaMode 对齐", () => {
+  assert.equal(ML.PENTA_PRESETS.length, 3);
+  assert.deepEqual(ML.PENTA_PRESETS.map(p => p.id), ["yayue", "qingyue", "yanyue"]);
+  const penG = ML.MODES.find(m => m.id === "penG");
+  const byP = id => ML.PENTA_PRESETS.find(p => p.id === id);
+
+  const ya = ML.pentaMode(penG, { rot: 0, b4: byP("yayue").b4, b7: byP("yayue").b7 });
+  assert.deepEqual(ya.pcs, [0, 2, 4, 6, 7, 9, 11], "雅乐宫调应为 1 2 3 #4 5 6 7");
+
+  const qing = ML.pentaMode(penG, { rot: 0, b4: byP("qingyue").b4, b7: byP("qingyue").b7 });
+  assert.deepEqual(qing.pcs, [0, 2, 4, 5, 7, 9, 11], "清乐宫调应为自然大调音集");
+
+  const yan = ML.pentaMode(penG, { rot: 0, b4: byP("yanyue").b4, b7: byP("yanyue").b7 });
+  assert.deepEqual(yan.pcs, [0, 2, 4, 5, 7, 9, 10], "燕乐宫调应为混合利底亚音集");
+});
+
+test("BEGINNER_GROUPS：4 大分组完整无重复覆盖全部 60 条音阶", () => {
+  assert.equal(ML.BEGINNER_GROUPS.length, 4);
+  const allIds = ML.BEGINNER_GROUPS.flatMap(g => g.ids);
+  const modeIds = ML.MODES.map(m => m.id);
+  assert.equal(allIds.length, modeIds.length, "分组覆盖数量必须等于 60");
+  assert.equal(new Set(allIds).size, modeIds.length, "分组间不允许重复 ID");
+  for (const id of modeIds) {
+    assert.ok(allIds.includes(id), `音阶 ${id} 未归入 BEGINNER_GROUPS`);
+    const g = ML.beginnerGroupOf(id);
+    assert.ok(g && g.name && g.feel && Array.isArray(g.feelTags) && g.feelTags.length > 0);
+  }
+  for (const g of ML.BEGINNER_GROUPS) {
+    assert.ok(Array.isArray(g.featured) && g.featured.length >= 3);
+    for (const fid of g.featured) assert.ok(g.ids.includes(fid), `${g.id} featured ${fid} 必须在 ids 内`);
+  }
+});
+
+test("identifyChord：空输入返回 null，三/七/九和弦、转位斜杠低音与调内级数识别准确", () => {
+  assert.equal(ML.identifyChord([]), null);
+  assert.equal(ML.identifyChord(null), null);
+  assert.equal(ML.identifyChord([NaN]), null);
+
+  // 单音与五度双音
+  const n1 = ML.identifyChord([60], 0);
+  assert.equal(n1.symbol, "C");
+  assert.equal(n1.quality, "note");
+  const dyad = ML.identifyChord([60, 67], 0);
+  assert.equal(dyad.symbol, "C5");
+  assert.equal(dyad.quality, "5");
+
+  // 原位三/七/九和弦（C 大调）
+  const cMaj = ML.identifyChord([60, 64, 67], 0);
+  assert.equal(cMaj.symbol, "C");
+  assert.equal(cMaj.rootPc, 0);
+  assert.equal(cMaj.bassPc, 0);
+  assert.equal(cMaj.quality, "major");
+  assert.equal(cMaj.degrees, "I");
+  assert.ok(cMaj.label.includes("C") && cMaj.label.includes("I"));
+
+  const dm7 = ML.identifyChord([62, 65, 69, 72], 0);
+  assert.equal(dm7.symbol, "Dm7");
+  assert.equal(dm7.quality, "m7");
+  assert.equal(dm7.degrees, "ii7");
+
+  const g7 = ML.identifyChord([67, 71, 74, 77], 0);
+  assert.equal(g7.symbol, "G7");
+  assert.equal(g7.quality, "dom7");
+  assert.equal(g7.degrees, "V7");
+
+  const bm7b5 = ML.identifyChord([59, 62, 65, 69], 0);
+  assert.equal(bm7b5.symbol, "Bm7b5");
+  assert.equal(bm7b5.quality, "half-dim7");
+  assert.equal(bm7b5.degrees, "viiø7");
+
+  const cdim7 = ML.identifyChord([60, 63, 66, 69], 0);
+  assert.equal(cdim7.symbol, "Cdim7");
+  assert.equal(cdim7.quality, "dim7");
+
+  const cmaj9 = ML.identifyChord([60, 64, 67, 71, 74], 0);
+  assert.equal(cmaj9.symbol, "Cmaj9");
+  assert.equal(cmaj9.quality, "maj9");
+
+  // 转位与斜杠低音
+  const cOverE = ML.identifyChord([64, 67, 72], 0);
+  assert.equal(cOverE.symbol, "C/E");
+  assert.equal(cOverE.rootPc, 0);
+  assert.equal(cOverE.bassPc, 4);
+  assert.equal(cOverE.degrees, "I");
+  assert.ok(cOverE.label.includes("第一转位"));
+
+  const cOverG = ML.identifyChord([67, 72, 76], 0);
+  assert.equal(cOverG.symbol, "C/G");
+  assert.equal(cOverG.rootPc, 0);
+  assert.equal(cOverG.bassPc, 7);
+
+  const cmaj7OverE = ML.identifyChord([64, 67, 71, 72], 0);
+  assert.equal(cmaj7OverE.symbol, "Cmaj7/E");
+  assert.equal(cmaj7OverE.rootPc, 0);
+  assert.equal(cmaj7OverE.bassPc, 4);
+
+  // 跨调主音（D 大调：A7 = V7；无主音时 degrees 为空串不抛错）
+  const a7InD = ML.identifyChord([57, 61, 64, 67], 2);
+  assert.equal(a7InD.symbol, "A7");
+  assert.equal(a7InD.degrees, "V7");
+
+  const noTonic = ML.identifyChord([60, 64, 67]);
+  assert.equal(noTonic.symbol, "C");
+  assert.equal(noTonic.degrees, "");
 });

@@ -49,9 +49,7 @@ if (NO_BUILD) {
   try {
     execFileSync(process.execPath, ["build.mjs"], { cwd: root, stdio: "inherit" });
   } catch (e) {
-    // build.mjs 末尾那句「输出里没找到 ML_BOOT 标记」是既有警告，会让退出码非零；
-    // 只要 index.html 真的更新了就不算失败。
-    step("build.mjs 以非零码退出（已知的最后一句警告），检查产物");
+    die("build.mjs 构建失败（退出码 " + (e && e.status != null ? e.status : 1) + "）");
   }
 }
 const built = path.join(root, "index.html");
@@ -144,9 +142,12 @@ if (process.argv.includes("--dist")) {
   fs.rmSync(zipPath, { force: true });
   step("打包 " + zipName);
   if (process.platform === "win32") {
-    execFileSync("powershell", ["-NoProfile", "-Command",
-      `Compress-Archive -Path '${out}\\*' -DestinationPath '${zipPath}' -CompressionLevel Optimal`],
-      { stdio: "inherit" });
+    execFileSync(
+      "powershell",
+      ["-NoProfile", "-Command",
+        "Get-ChildItem -LiteralPath $env:ZIP_SRC -Force | Compress-Archive -DestinationPath $env:ZIP_DST -CompressionLevel Optimal"],
+      { stdio: "inherit", env: { ...process.env, ZIP_SRC: out, ZIP_DST: zipPath } }
+    );
   } else {
     execFileSync("zip", ["-r", zipPath, "."], { cwd: out, stdio: "inherit" });
   }

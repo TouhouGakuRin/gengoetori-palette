@@ -16,18 +16,29 @@
 const MODULES = [
   { id: "scale",   label: "音阶",   hint: "选音阶、看谱面与和弦", targets: [] },
   { id: "compare", label: "对比",   hint: "A / B 两个音阶并排比较", targets: ["secCmp"] },
-  { id: "map",     label: "地图",   hint: "调式地图：拖动、滚轮缩放、双击回中", targets: ["secMap"],
-    enter: () => { if(typeof renderMap === "function") renderMap(); } },
   { id: "morph",   label: "变形",   hint: "把某一级升降半音，看它变成谁", targets: ["secMorph"] },
-  { id: "deck",    label: "进行台", hint: "把和弦拖进槽位，导出 .mid", targets: ["secDeck"],
-    enter: () => { if(typeof renderDeckStaff === "function") renderDeckStaff(); } },
-  { id: "quiz",    label: "测验",   hint: "听一段，选出调式", targets: ["secQuiz"] },
-  { id: "midi",    label: "MIDI",   hint: "导出 .mid，拖进 Cubase", targets: ["secMidi"] },
+  { id: "map",     label: "星图",   hint: "调式地图：拖动、滚轮缩放、双击回中", targets: ["secMap"],
+    enter: () => { if(typeof renderMap === "function") renderMap(); } },
+  { id: "quiz",    label: "练耳",   hint: "听一段，选出调式", targets: ["secQuiz"] },
+  { id: "stage",   label: "演奏台", hint: "PianoTeq 实时钢琴演奏台", targets: ["secStage"],
+    enter: () => {
+      const lib = document.getElementById("libPanel");
+      if(lib) lib.classList.add("is-collapsed");
+      if(typeof renderPianoStage === "function") renderPianoStage();
+    },
+    leave: () => {
+      if(typeof stageAllNotesOff === "function") stageAllNotesOff();
+      else if(typeof allLiveNotesOff === "function") allLiveNotesOff(0.03);
+      const wantCol = (typeof state !== "undefined" && state) ? !!state.libCollapsed : false;
+      const lib = document.getElementById("libPanel");
+      if(lib) lib.classList.toggle("is-collapsed", wantCol);
+    } },
 ];
 
 const VIEW_KEY = "mlab-view";
 
 let currentModule = null;
+let enterTimer = 0;
 
 function moduleById(id){
   return MODULES.find(m => m.id === id) || MODULES[0];
@@ -40,8 +51,34 @@ function moduleIndexOf(id){
 
 /* opts.quiet: 不写 localStorage（启动还原时用）；opts.noScroll: 不跳到顶部 */
 function showModule(id, opts){
-  const mod = moduleById(id);
   const o = opts || {};
+
+  // 兼容旧路由：showModule("deck") 改触发展开底部常驻进行台 #deckDock
+  if(id === "deck"){
+    if(!currentModule) showModule("scale", { quiet: true, noScroll: true });
+    if(typeof deckExpand === "function"){
+      deckExpand(true);
+    } else {
+      const dock = document.getElementById("deckDock");
+      if(dock) dock.classList.add("is-expanded");
+      const sec = document.getElementById("secDeck");
+      if(sec) sec.classList.add("on");
+    }
+    if(typeof renderDeckStaff === "function") renderDeckStaff();
+    return;
+  }
+
+  // 兼容旧路由：showModule("midi") 改打开统一导出弹窗 #exportDlg
+  if(id === "midi"){
+    if(!currentModule) showModule("scale", { quiet: true, noScroll: true });
+    const dlg = document.getElementById("exportDlg");
+    if(dlg && typeof dlg.showModal === "function"){
+      if(!dlg.open) dlg.showModal();
+    }
+    return;
+  }
+
+  const mod = moduleById(id);
   const prev = currentModule ? moduleById(currentModule) : null;
 
   if(prev && prev.id !== mod.id && typeof prev.leave === "function"){
@@ -67,11 +104,23 @@ function showModule(id, opts){
     try{ localStorage.setItem(VIEW_KEY, mod.id); }catch(_){}
   }
   if(!o.noScroll) window.scrollTo(0, 0);
+  if(enterTimer){
+    clearTimeout(enterTimer);
+    enterTimer = 0;
+  }
   if(typeof mod.enter === "function"){
-    setTimeout(() => { try { mod.enter({ from: prev ? prev.id : null }); } catch(_){} }, 30);
+    const fromId = prev ? prev.id : null;
+    enterTimer = setTimeout(() => {
+      enterTimer = 0;
+      if(currentModule !== mod.id) return;
+      try { mod.enter({ from: fromId }); } catch(_){}
+    }, 30);
   }
 }
 
 function savedModule(){
-  try{ return localStorage.getItem(VIEW_KEY) || "scale"; }catch(_){ return "scale"; }
+  try{
+    const v = localStorage.getItem(VIEW_KEY) || "scale";
+    return MODULES.some(m => m.id === v) ? v : "scale";
+  }catch(_){ return "scale"; }
 }

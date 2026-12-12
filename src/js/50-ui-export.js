@@ -17,6 +17,7 @@
 
 const EXPORT_TARGETS = { staff: "#staff", chord: "#chordStaff", deck: "#deckStaff" };
 const EXPORT_PAD = 12;
+const MUSICXML_MIME = "application/vnd.recordare.musicxml+xml;charset=utf-8";
 
 /* applyHash 在首轮 renderAll 之前跑；renderDetail 的 stamp 变化会清掉 state.chordEx，
    用这个一次性标志让「链接带来的借用和弦」活过第一轮渲染（hashchange 二次触发不受影响）。 */
@@ -44,10 +45,11 @@ const EXPORT_CSS = [
 ].join("");
 
 function exportPalette(){
-  const light = (document.documentElement.dataset.theme || "dark") === "light";
-  return light
-    ? { fg:"#14181f", bg:"#ffffff", warn:"#c0392b", warm:"#c46d13" }
-    : { fg:"#e9edf6", bg:"#14181e", warn:"#ff8f7a", warm:"#ffb86b" };
+  const theme = (document.documentElement.dataset.theme || "dark");
+  if(theme === "light")  return { fg:"#28221d", bg:"#fffdf9", warn:"#b83227", warm:"#b55d12" };
+  if(theme === "slate")  return { fg:"#e1e8ef", bg:"#1b222b", warn:"#e06c5f", warm:"#e6a95c" };
+  if(theme === "carbon") return { fg:"#dfe7e4", bg:"#181b1c", warn:"#e06c5f", warm:"#e6a95c" };
+  return { fg:"#e7e4de", bg:"#1e2023", warn:"#e06c5f", warm:"#e6a95c" };
 }
 
 /* Bravura 以 base64 内嵌进导出文件：SVG-as-<img> 和别处打开的 .svg 都加载不了
@@ -79,6 +81,15 @@ function exportFontCSS(){
 }
 exportFontCSS();   // 启动预热：等用户点导出时多半已经就绪
 
+function escapeExportXml(s){
+  return String(s == null ? "" : s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 /* 页面里的谱面 <svg> → 自包含的 SVG 字符串（含内嵌字体；异步等字体取完） */
 async function staffSnapshot(svg, pal){
   if(!svg) return null;
@@ -95,7 +106,7 @@ async function staffSnapshot(svg, pal){
   const what = (m ? m.cn : "谱面") + (t ? " · " + noteName(t.li, t.acc) : "");
   return '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '"'
     + ' viewBox="0 0 ' + W + ' ' + H + '" style="color:' + pal.fg + '">'
-    + "<title>" + what + " — 幻歌鸟调色盘</title>"
+    + "<title>" + escapeExportXml(what) + " — 幻歌鸟调色盘</title>"
     + "<desc>幻歌鸟调色盘 Gengoetori Palette · © 2026 TouhouGakurin / 幻歌鸟与风声之乐 · MIT License</desc>"
     + "<style>" + css + "</style>"
     + '<rect width="' + W + '" height="' + H + '" fill="' + pal.bg + '"/>'
@@ -114,13 +125,26 @@ function exportName(tag, kind){
   return `幻歌鸟调色盘-${who}-${tag}-${stamp}.${kind}`;
 }
 
+function mimeForFilename(filename){
+  const fn = String(filename || "").toLowerCase();
+  if(fn.endsWith(".musicxml") || fn.endsWith(".xml")) return MUSICXML_MIME;
+  if(fn.endsWith(".svg")) return "image/svg+xml;charset=utf-8";
+  if(fn.endsWith(".png")) return "image/png";
+  if(fn.endsWith(".mid") || fn.endsWith(".midi")) return "audio/midi";
+  if(fn.endsWith(".json")) return "application/json;charset=utf-8";
+  return "application/octet-stream";
+}
+
 function saveBlob(blob, filename){
+  const data = (blob instanceof Blob)
+    ? blob
+    : new Blob([blob], { type: mimeForFilename(filename) });
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
+  a.href = URL.createObjectURL(data);
   a.download = filename;
   document.body.appendChild(a);
   a.click();
-  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 30000);
 }
 
 function svgToPngBlob(svgText, pxW, pxH, scale, done){
@@ -144,12 +168,22 @@ function toast(msg){
   if(!el){
     el = document.createElement("div");
     el.id = "toast";
-    document.body.appendChild(el);
+    el.setAttribute("role", "status");
+    el.setAttribute("aria-live", "polite");
   }
+  const host = (typeof document !== "undefined" && document.querySelector)
+    ? (document.querySelector("dialog[open]") || document.body)
+    : null;
+  if(host && el.parentNode !== host) host.appendChild(el);
   el.textContent = msg;
   el.classList.add("on");
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => el.classList.remove("on"), 2200);
+  toast._t = setTimeout(() => {
+    el.classList.remove("on");
+    if(document.body && el.parentNode !== document.body && !document.querySelector("dialog[open]")){
+      document.body.appendChild(el);
+    }
+  }, 2200);
 }
 
 async function exportStaff(which, kind){
@@ -169,15 +203,143 @@ async function exportStaff(which, kind){
   svgToPngBlob(text, pxW, pxH, scale, blob => {
     if(!blob){ toast("PNG 导出失败，换 SVG 试试"); return; }
     saveBlob(blob, exportName("谱面", "png"));
-    toast("已导出 PNG（" + Math.round(pxW * scale) + "×" + Math.round(pxH * scale) + "）");
+    const dim = Math.round(pxW * scale) + "×" + Math.round(pxH * scale);
+    if(!EXPORT_FONT_CSS){
+      toast("已导出 PNG（" + dim + "）；本地模式未内嵌谱面字体，若缺音符请改用 SVG 或桌面版");
+    } else {
+      toast("已导出 PNG（" + dim + "）");
+    }
   });
+}
+
+function exportScaleMusicXml(){
+  if(typeof buildMusicXmlScale !== "function"){
+    toast("MusicXML 导出引擎未加载");
+    return;
+  }
+  const m = typeof activeMode === "function" ? activeMode() : (typeof byId === "function" ? byId(state.A) : null);
+  const t = typeof tonicObj === "function" ? tonicObj() : { pc: 0, li: 0, acc: 0 };
+  if(!m){ toast("当前没有可导出的音阶"); return; }
+  const xml = buildMusicXmlScale(m, t, {
+    meter: (typeof deck !== "undefined" && deck && deck.meter) ? deck.meter : "4/4",
+    bpm: typeof curBpm === "function" ? curBpm() : 96,
+    octave: (typeof state !== "undefined" && state.oct) ? state.oct : 0,
+  });
+  saveBlob(new Blob([xml], { type: MUSICXML_MIME }), exportName("音阶", "musicxml"));
+  toast("已导出音阶 MusicXML 4.0");
+}
+
+function exportDeckMusicXml(){
+  if(typeof buildMusicXmlDeck !== "function"){
+    toast("MusicXML 导出引擎未加载");
+    return;
+  }
+  if(typeof deck === "undefined" || !deck || !Array.isArray(deck.slots) || !deck.slots.some(Boolean)){
+    toast("进行台还没有和弦");
+    return;
+  }
+  const m = typeof baseMode === "function" ? baseMode() : (typeof byId === "function" ? byId(state.A) : null);
+  const t = typeof tonicObj === "function" ? tonicObj() : { pc: 0, li: 0, acc: 0 };
+  const totalOct = ((typeof state !== "undefined" && state.oct) ? state.oct : 0) + (deck.oct || 0);
+  const meter = typeof deckMeter === "function" ? deckMeter() : (deck.meter || "4/4");
+  const layout = (deck.satb && deck.four) ? "satb4" : "grand";
+  const xml = buildMusicXmlDeck(deck.slots, m, t, {
+    meter,
+    bpm: typeof curBpm === "function" ? curBpm() : 96,
+    layout,
+    satb: !!deck.satb,
+    four: !!deck.four,
+    oct: totalOct,
+    octOffset: totalOct,
+  });
+  saveBlob(new Blob([xml], { type: MUSICXML_MIME }), exportName("进行", "musicxml"));
+  toast("已导出进行台 MusicXML 4.0");
+}
+
+function copyShareLink(){
+  syncHash();
+  const hash = "#" + hashOfState();
+  const base = (typeof location !== "undefined" && location.href)
+    ? location.href.split("#")[0]
+    : "";
+  const url = base + hash;
+  if(typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function"){
+    navigator.clipboard.writeText(url).then(
+      () => toast("已复制分享链接"),
+      () => fallbackCopyText(url)
+    );
+    return;
+  }
+  fallbackCopyText(url);
+}
+
+function fallbackCopyText(text){
+  try{
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    const host = document.querySelector("dialog[open]") || document.body;
+    host.appendChild(ta);
+    ta.select();
+    const ok = typeof document.execCommand === "function" && document.execCommand("copy");
+    ta.remove();
+    toast(ok ? "已复制分享链接" : "复制失败，请手动复制地址栏链接");
+  }catch(_){
+    toast("复制失败，请手动复制地址栏链接");
+  }
+}
+
+function openExportDialog(){
+  if(typeof renderMidiHint === "function") renderMidiHint();
+  const dlg = document.querySelector("#exportDlg");
+  if(dlg && !dlg.open && typeof dlg.showModal === "function") dlg.showModal();
+}
+
+function bindExportDialog(){
+  if(typeof document === "undefined" || typeof document.querySelector !== "function") return;
+  const q = sel => document.querySelector(sel);
+  const btnOpen = q("#btnExport");
+  if(btnOpen && !btnOpen._expBound){
+    btnOpen._expBound = true;
+    btnOpen.onclick = openExportDialog;
+  }
+  const btnClose = q("#exportClose") || q("#expClose");
+  if(btnClose && !btnClose._expBound){
+    btnClose._expBound = true;
+    btnClose.onclick = () => {
+      const dlg = q("#exportDlg");
+      if(dlg && typeof dlg.close === "function") dlg.close();
+    };
+  }
+  const wire = (sel, fn) => {
+    const el = q(sel);
+    if(el && !el._expBound){ el._expBound = true; el.onclick = fn; }
+  };
+  wire("#btnExpScaleXml", exportScaleMusicXml);
+  wire("#btnExpDeckXml", exportDeckMusicXml);
+  wire("#btnDeckXml", exportDeckMusicXml);
+  wire("#btnExpScaleSvg", () => exportStaff("staff", "svg"));
+  wire("#btnExpScalePng", () => exportStaff("staff", "png"));
+  wire("#btnExpDeckSvg", () => exportStaff("deck", "svg"));
+  wire("#btnExpDeckPng", () => exportStaff("deck", "png"));
+  wire("#btnCopyLink", copyShareLink);
 }
 
 /* ---------- URL 状态：一个链接复现现场 ---------- */
 
+function safeDecodeParam(s){
+  if(s == null) return "";
+  try{ return decodeURIComponent(s); }catch(_){ return null; }
+}
+
 function hashOfState(){
   const parts = ["m=" + state.A, "t=" + state.tone, "v=" + state.voicing,
     "o=" + (state.oct || 0), "sv=" + URL_CODEC_VERSION];
+  if(state.b4) parts.push("b4=" + state.b4);
+  if(state.b7) parts.push("b7=" + state.b7);
+  if(state.pentaChord === "quintal") parts.push("pc=quintal");
   // 借来的和弦要连根音和拼写一起带上，否则对方看到的是另一个和弦
   if(state.chordEx){
     const ex = urlExToParam(state.chordEx);
@@ -187,6 +349,9 @@ function hashOfState(){
     // d2 是完整 JSON（含 ex 槽）；老的 d= 只写 s.m，借来的和弦会被还原成级数和弦
     parts.push("d2=" + encodeURIComponent(JSON.stringify(urlDeckToParam(deck.slots))));
     parts.push("mt=" + encodeURIComponent(deck.meter || "4/4"));
+    if(deck.satb) parts.push("ds=1");
+    if(deck.four) parts.push("df=1");
+    if(deck.oct) parts.push("do=" + deck.oct);
   }
   return parts.join("&");
 }
@@ -204,35 +369,85 @@ function syncHash(){
 function applyHash(){
   const raw = (location.hash || "").replace(/^#/, "");
   if(!raw) return false;
-  const map = {};
+  const map = Object.create(null);
   raw.split("&").forEach(kv => {
     const i = kv.indexOf("=");
-    if(i > 0) map[kv.slice(0, i)] = kv.slice(i + 1);
+    if(i > 0){
+      const k = kv.slice(0, i);
+      if(k !== "__proto__" && k !== "constructor" && k !== "prototype"){
+        map[k] = kv.slice(i + 1);
+      }
+    }
   });
   let hit = false;
-  if(map.m && byId(map.m)){ state.A = map.m; hit = true; }
+  const mVal = map.m ? safeDecodeParam(map.m) : null;
+  if(mVal && byId(mVal)){ state.A = mVal; hit = true; }
   const tn = parseInt(map.t, 10);
   if(isFinite(tn) && TONICS[tn]){ state.tone = tn; hit = true; }
-  // 走 store.set 才会持久化：这两个键不在 SESSION_KEYS 里，直接赋值刷新后会回旧值
+  // 走 store.set 才会持久化：这些键不在 SESSION_KEYS 里，直接赋值刷新后会回旧值
   if(map.v === "3" || map.v === "7"){ store.set("voicing", map.v); hit = true; }
   const oc = parseInt(map.o, 10);
   if(isFinite(oc)){ store.set("oct", Math.max(-2, Math.min(2, oc))); hit = true; }
 
+  if(map.b4 !== undefined){
+    const b4 = parseInt(map.b4, 10);
+    if(b4 === 0 || b4 === 5 || b4 === 6){ store.set("b4", b4); hit = true; }
+  } else if(state.b4){
+    store.set("b4", 0); hit = true;
+  }
+  if(map.b7 !== undefined){
+    const b7 = parseInt(map.b7, 10);
+    if(b7 === 0 || b7 === 10 || b7 === 11){ store.set("b7", b7); hit = true; }
+  } else if(state.b7){
+    store.set("b7", 0); hit = true;
+  }
+  if(map.pc === "tertian" || map.pc === "quintal"){
+    store.set("pentaChord", map.pc); hit = true;
+  } else if(state.pentaChord && state.pentaChord !== "tertian"){
+    store.set("pentaChord", "tertian"); hit = true;
+  }
+
   if(map.d2 || map.d){
     if(typeof deck !== "undefined"){
       let slots = null;
+      const fallbackMode = () => (typeof baseMode === "function" ? baseMode() : byId(state.A));
       if(map.d2){
-        // 槽位级数 d 要按槽位音阶的实际音数收敛，否则七声 VII 级的链接切到五声就崩视图
-        const modeLen = id => { const m = byId(id || state.A); return m ? m.pcs.length : 0; };
-        try{ slots = urlDeckFromParam(JSON.parse(decodeURIComponent(map.d2)), byId, modeLen); }catch(_){}
+        // 槽位级数 d 要按槽位音阶的实际音数收敛；未知 o.m 回落 null 时按当前音阶长度收敛
+        const modeLen = id => {
+          const m = (id && byId(id)) || fallbackMode();
+          return m ? m.pcs.length : 0;
+        };
+        try{
+          const dec = safeDecodeParam(map.d2);
+          if(dec !== null) slots = urlDeckFromParam(JSON.parse(dec), byId, modeLen);
+        }catch(_){}
       }
-      if(!slots && map.d) slots = legacyDeckSlots(map.d);   // 老链接照旧能开
+      if(!slots && map.d){
+        const decD = safeDecodeParam(map.d);
+        if(decD !== null) slots = legacyDeckSlots(decD);   // 老链接照旧能开
+      }
       if(slots){
         deck.slots = new Array(DECK_N).fill(null);
-        slots.slice(0, DECK_N).forEach((s, i) => { deck.slots[i] = s || null; });
+        slots.slice(0, DECK_N).forEach((s, i) => {
+          if(s && !s.ex){
+            const sm = (s.m && byId(s.m)) || fallbackMode();
+            if(sm && s.d >= sm.pcs.length){
+              s.d = typeof clampDeg === "function" ? clampDeg(s.d, sm) : Math.max(0, Math.min(sm.pcs.length - 1, s.d));
+            }
+          }
+          deck.slots[i] = s || null;
+        });
         if(map.mt){
-          const mt = decodeURIComponent(map.mt);
-          if(METERS.some(x => x.id === mt)) deck.meter = mt;
+          const mt = safeDecodeParam(map.mt);
+          if(mt && METERS.some(x => x.id === mt)) deck.meter = mt;
+        }
+        deck.satb = map.ds === "1";
+        deck.four = map.df === "1";
+        if(map.do !== undefined){
+          const doc = parseInt(map.do, 10);
+          deck.oct = isFinite(doc) ? Math.max(-2, Math.min(2, doc)) : 0;
+        } else {
+          deck.oct = 0;
         }
         if(deck.slots.some(Boolean)) hit = true;
         if(typeof saveDeck === "function") saveDeck();
@@ -241,9 +456,13 @@ function applyHash(){
   }
   if(map.x){
     try{
-      const ex = urlExFromParam(JSON.parse(decodeURIComponent(map.x)));
+      const decX = safeDecodeParam(map.x);
+      const ex = decX !== null ? urlExFromParam(JSON.parse(decX)) : null;
       if(ex){ state.chordEx = ex; chordExPending = true; hit = true; }
     }catch(_){}
+  } else {
+    if(state.chordEx){ state.chordEx = null; hit = true; }
+    chordExPending = false;
   }
   hashLast = raw;
   return hit;
@@ -260,13 +479,21 @@ function legacyDeckSlots(str){
       if(f[0] === "-" && f[5] === "1") return;   // 空槽
       return;
     }
+    const mId = (f[0] && f[0] !== "-" && byId(f[0])) ? f[0] : null;
+    const sm = mId ? byId(mId) : (typeof byId === "function" ? byId(state.A) : null);
+    const deg = (typeof clampDeg === "function" && sm)
+      ? clampDeg(d, sm)
+      : Math.max(0, Math.min(sm ? sm.pcs.length - 1 : 11, d));
+    const nRaw = parseInt(f[2], 10);
+    const invRaw = parseInt(f[3], 10);
+    const beatsVal = f[5] ? urlBeats(f[5]) : null;
     out[i] = {
-      m: (f[0] && f[0] !== "-" && byId(f[0])) ? f[0] : null,
-      d: Math.max(0, Math.min(11, d)),
-      n: f[2] ? Math.max(2, Math.min(CHORD_MAX, parseInt(f[2], 10))) : null,
-      inv: f[3] ? Math.max(0, Math.min(9, parseInt(f[3], 10))) : 0,
+      m: mId,
+      d: deg,
+      n: (f[2] && isFinite(nRaw)) ? Math.max(2, Math.min(CHORD_MAX, nRaw)) : null,
+      inv: (f[3] && isFinite(invRaw)) ? Math.max(0, Math.min(9, invRaw)) : 0,
       spread: f[4] === "o" ? "open" : "close",
-      beats: f[5] ? Math.max(1, Math.min(8, parseInt(f[5], 10))) : null,
+      beats: beatsVal,
       rest: f[6] === "1",
       ex: null,
     };
@@ -283,5 +510,10 @@ document.addEventListener("click", e => {
 });
 
 window.addEventListener("hashchange", () => {
-  if(applyHash()) renderAll();
+  if(applyHash()){
+    renderAll();
+    chordExPending = false;
+  }
 });
+
+bindExportDialog();

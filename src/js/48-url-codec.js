@@ -9,6 +9,17 @@
 const URL_CODEC_VERSION = 2;
 const URL_MAX_TONES = 7;
 const URL_MAX_INV = 9;
+const URL_IV_MIN = -24;
+const URL_IV_MAX = 36;
+const URL_EX_KINDS = [
+  "borrow",
+  "secondary",
+  "secDim",
+  "tritoneSub",
+  "neapolitanAug6",
+  "modalInterchange",
+  "negative",
+];
 
 function urlMod12(n){
   const v = parseInt(n, 10);
@@ -16,24 +27,61 @@ function urlMod12(n){
   return ((v % 12) + 12) % 12;
 }
 
-function urlBeats(n){
-  const v = parseInt(n, 10);
-  if(!isFinite(v) || v <= 0) return null;
-  return Math.max(1, Math.min(8, v));
+function urlClampIv(x){
+  const v = parseInt(x, 10);
+  if(!isFinite(v)) return 0;
+  return Math.max(URL_IV_MIN, Math.min(URL_IV_MAX, v));
 }
 
-/* 借来的和弦 / 副属和弦：根音、音高集合、拼写都带着走，否则对方看到的是另一个和弦 */
+function urlFallbackIvs(root, tones){
+  const out = [];
+  let prev = -1;
+  for(let i = 0; i < tones.length; i++){
+    let iv = ((tones[i] - root) % 12 + 12) % 12;
+    while(i > 0 && iv <= prev) iv += 12;
+    prev = iv;
+    out.push(Math.min(URL_IV_MAX, iv));
+  }
+  return out;
+}
+
+function urlBeats(n){
+  if(n === null || n === undefined || n === "") return null;
+  const raw = Number(n);
+  if(!isFinite(raw) || raw <= 0) return null;
+  const v = Math.round(raw * 2) / 2;
+  return Math.max(0.5, Math.min(8, v));
+}
+
+/* 借来的和弦 / 副属和弦：根音、音高集合、拼写、来源/目标都带着走，否则对方看到的是另一个和弦 */
 function urlExToParam(ex){
   if(!ex || !Array.isArray(ex.tones) || !ex.tones.length) return null;
-  return {
-    r: urlMod12(ex.root),
-    t: ex.tones.slice(0, URL_MAX_TONES).map(urlMod12),
-    iv: (ex.ivs || []).slice(0, URL_MAX_TONES).map(function(x){ const v = parseInt(x, 10); return isFinite(v) ? v : 0; }),
+  const root = urlMod12(ex.root);
+  const tones = ex.tones.slice(0, URL_MAX_TONES).map(urlMod12).filter(function(x){ return x !== null; });
+  if(root === null || !tones.length) return null;
+  const rawIvs = Array.isArray(ex.ivs) && ex.ivs.length ? ex.ivs.slice(0, URL_MAX_TONES).map(urlClampIv) : urlFallbackIvs(root, tones);
+  const kindParam = ex.kind === "secondary"
+    ? 1
+    : ((!ex.kind || ex.kind === "borrow")
+      ? 0
+      : (URL_EX_KINDS.indexOf(ex.kind) >= 0 ? ex.kind : 0));
+  const out = {
+    r: root,
+    t: tones,
+    iv: rawIvs,
     nm: (ex.names || []).slice(0, URL_MAX_TONES).map(String),
-    k: ex.kind === "secondary" ? 1 : 0,
+    k: kindParam,
     rm: String(ex.roman || ""),
     sy: String(ex.symbol || ""),
   };
+  if(ex.bassPc !== undefined && ex.bassPc !== null){
+    const bp = urlMod12(ex.bassPc);
+    if(bp !== null) out.bp = bp;
+  }
+  if(ex.from) out.fr = String(ex.from);
+  if(ex.target) out.tg = String(ex.target);
+  out.ky = ex.key ? String(ex.key) : tones.slice().sort(function(a, b){ return a - b; }).join(",");
+  return out;
 }
 
 /* 分享链接 / 备份 JSON 里的级数记号会进 innerHTML 与 SVG 文本节点，
@@ -45,20 +93,43 @@ function urlSafeText(s, max){
     .slice(0, max || 24);
 }
 
+/* 来源说明（如「同主音小调」）允许中文与乐谱符号，剔除任何 HTML/脚本字符 */
+function urlSafeLabel(s, max){
+  return String(s == null ? "" : s)
+    .replace(/[^A-Za-z0-9\u4E00-\u9FFF#b\u266D\u266F\u00B0\u00F8+\-\s/()\u00B7.,]/g, "")
+    .slice(0, max || 24);
+}
+
 function urlExFromParam(o){
   if(!o || !Array.isArray(o.t) || !o.t.length) return null;
   const tones = o.t.slice(0, URL_MAX_TONES).map(urlMod12).filter(function(x){ return x !== null; });
   const root = urlMod12(o.r);
   if(root === null || !tones.length) return null;
-  return {
+  const ivs = (Array.isArray(o.iv) && o.iv.length)
+    ? o.iv.slice(0, URL_MAX_TONES).map(urlClampIv)
+    : urlFallbackIvs(root, tones);
+  const canonicalKey = tones.slice().sort(function(a, b){ return a - b; }).join(",");
+  const key = (typeof o.ky === "string" && /^\d+(,\d+)*$/.test(o.ky)) ? o.ky : canonicalKey;
+  const kind = (o.k === 1 || o.k === "secondary")
+    ? "secondary"
+    : ((typeof o.k === "string" && URL_EX_KINDS.indexOf(o.k) >= 0) ? o.k : "borrow");
+  const res = {
     root: root,
     tones: tones,
-    ivs: Array.isArray(o.iv) ? o.iv.slice(0, URL_MAX_TONES).map(function(x){ const v = parseInt(x, 10); return isFinite(v) ? v : 0; }) : [],
+    ivs: ivs,
     names: Array.isArray(o.nm) ? o.nm.slice(0, URL_MAX_TONES).map(x => urlSafeText(x, 12)) : [],
-    kind: o.k === 1 ? "secondary" : "borrow",
+    kind: kind,
     roman: urlSafeText(o.rm),
     symbol: urlSafeText(o.sy),
+    from: o.fr ? urlSafeLabel(o.fr, 24) : "",
+    target: o.tg ? urlSafeText(o.tg, 16) : "",
+    key: key,
   };
+  if(o.bp !== undefined && o.bp !== null){
+    const bp = urlMod12(o.bp);
+    if(bp !== null) res.bassPc = bp;
+  }
+  return res;
 }
 
 /* 进行台：整格整格地搬，ex 槽也按原样保留（旧版只写 s.m，借来的和弦会被还原成级数和弦） */

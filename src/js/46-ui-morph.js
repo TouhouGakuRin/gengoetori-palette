@@ -33,7 +33,7 @@ function morphPcs(){
 
 // 把 (主音, 级数序号, 相对主音的半音) 拼成音名：七声按字母顺序，其余按半音名
 function degName(t, i, pc){
-  const m = byId(state.A);
+  const m = (typeof baseMode === "function" ? baseMode() : byId(state.A));
   if(m && m.pcs.length === 7){
     const letter = LETTERS[(t.li + i) % 7];
     const target = (t.pc + pc) % 12;
@@ -55,8 +55,14 @@ function morphAcc(t, i, v){
   return acc;
 }
 
+function morphContainer(){
+  return $("#morphRows") || $("#morphSliders");
+}
+
 // 行只建一次；之后只改文字与滑杆值（重建会丢滚动锚点）
 function buildMorphRows(){
+  const box = morphContainer();
+  if(!box) return;
   const m = (typeof baseMode === "function" ? baseMode() : byId(state.A)), n = m.pcs.length;
   let rows = "";
   for(let i = 0; i < n; i++){
@@ -68,15 +74,15 @@ function buildMorphRows(){
       <span class="s"></span>
     </div>`;
   }
-  $("#morphRows").innerHTML = rows;
-  $("#morphRows").querySelectorAll("input.rg").forEach(el => {
+  box.innerHTML = rows;
+  box.querySelectorAll("input.rg").forEach(el => {
     el.oninput = () => {
       morph.off[+el.dataset.i] = +el.value;
       renderAll();
     };
     el.ondblclick = () => { morph.off[+el.dataset.i] = 0; renderAll(); };
   });
-  morph.rows = [...$("#morphRows").querySelectorAll(".mrow")].map(el => ({
+  morph.rows = [...box.querySelectorAll(".mrow")].map(el => ({
     d: el.querySelector(".d"), v: el.querySelector(".v"),
     n: el.querySelector(".n"), s: el.querySelector(".s"),
     rg: el.querySelector(".rg"),
@@ -84,12 +90,14 @@ function buildMorphRows(){
 }
 
 function renderMorph(){
+  if(!morphContainer()) return;
   const m = (typeof baseMode === "function" ? baseMode() : byId(state.A)), t = tonicObj(), n = m.pcs.length;
   if(morph.mode !== state.A || !morph.rows || morph.off.length !== n){
     morph.mode = state.A;
     morph.off = morphResetOff(n);
     buildMorphRows();
   }
+  if(!morph.rows) return;
   const hept = n === 7;
   for(let i = 0; i < n; i++){
     const v = m.pcs[i] + morph.off[i];
@@ -106,10 +114,16 @@ function renderMorph(){
 }
 
 function renderMorphResult(){
-  const m = byId(state.A), t = tonicObj(), pcs = morphPcs();
-  const key = [...pcs].join(",");
-  const exact = MODES.find(x => x.pcs.length === pcs.length && x.pcs.join(",") === key);
-  const fake = {pcs};
+  const m = (typeof baseMode === "function" ? baseMode() : byId(state.A)), t = tonicObj(), pcs = morphPcs();
+  const rootPc = ((m.pcs[0] + (morph.off[0] || 0)) % 12 + 12) % 12;
+  const shiftedTonic = (morph.off[0] || 0) !== 0;
+  // 若第 1 级被移动，归零平移后再匹配调式，避免任何移动都永远判「未收录」
+  const normPcs = shiftedTonic
+    ? [...new Set(pcs.map(p => ((p - rootPc) % 12 + 12) % 12))].sort((a, b) => a - b)
+    : pcs;
+  const key = normPcs.join(",");
+  const exact = MODES.find(x => x.pcs.length === normPcs.length && x.pcs.join(",") === key);
+  const fake = {pcs: shiftedTonic ? normPcs.map(p => (rootPc + p) % 12) : pcs};
   const tc = chordOf(fake, 0);
   const hept = m.pcs.length === 7;
 
@@ -122,31 +136,40 @@ function renderMorphResult(){
 
   let head, sub;
   if(exact){
-    head = (exact.id === m.id) ? "＝ 原调式（没有改动）" : exact.cn;
+    const sameAsBase = !shiftedTonic && exact.id === m.id && !morphActive();
+    head = sameAsBase ? "＝ 原调式（没有改动）" : (shiftedTonic ? `${exact.cn}（主音移至 ${degName(t, 0, rootPc)}）` : exact.cn);
     sub = `${exact.n} · ${exact.origin.cn}${exact.rot ? " 第 " + exact.rot + " 旋法" : ""}`;
   } else {
-    const near = MODES.map(x => ({x, d: distance(fake, x).score})).sort((p, q) => p.d - q.d)[0];
+    const near = MODES.map(x => ({x, d: distance({pcs: normPcs}, x).score})).sort((p, q) => p.d - q.d)[0];
     head = "未收录的音阶";
     sub = `最接近：${near.x.cn}（距离 ${near.d.toFixed(1)}）`;
   }
 
-  $("#morphRes").innerHTML = `<h4>变形结果</h4>
+  const resBox = $("#morphRes");
+  if(!resBox) return;
+  const playIco = typeof icon === "function" ? icon("play") : "";
+  resBox.innerHTML = `<h4>变形结果</h4>
     <div class="big">${head}</div>
     <span class="mono">${sub}</span>
     <p class="mono" style="color:var(--accent)">${degStr}</p>
-    <p>主和弦 ${degName(t, 0, 0)}${tc.sym || "大三"}</p>
-    <p style="margin-top:10px"><button class="ghost" id="btnMorphPlay">▶ 试听变形后的音阶</button></p>`;
+    <p>主和弦 ${degName(t, 0, rootPc)}${tc.sym || "大三"}</p>
+    <p style="margin-top:10px"><button type="button" class="ghost" id="btnMorphPlay">${playIco} 试听变形后的音阶</button></p>`;
 
-  $("#btnMorphPlay").onclick = () => {
+  const playBtn = $("#btnMorphPlay");
+  if(playBtn) playBtn.onclick = () => {
     /* 音阶 + 主和弦一份计划一次排上，分两次 playEvents 会把音阶掐掉 */
     const o = withTune({});
-    playEvents(planScale(fake, t, Object.assign({}, o, {pcs}))
-      .concat(planDegree(fake, 0, t, Object.assign({}, o, {when: 2.1, dur: 1.0}))), o.a4);
+    const playPcs = fake.pcs;
+    const scalePlan = planScale(fake, t, Object.assign({}, o, {pcs: playPcs}));
+    const lastEv = scalePlan[scalePlan.length - 1];
+    const chordAt = lastEv ? lastEv.at + lastEv.dur + 0.15 : 2.1;
+    playEvents(scalePlan
+      .concat(planDegree(fake, 0, t, Object.assign({}, o, {when: chordAt, dur: 1.0}))), o.a4);
   };
 }
 
 function morphReset(){
-  const m = byId(state.A);
+  const m = (typeof baseMode === "function" ? baseMode() : byId(state.A));
   morph.off = morphResetOff(m.pcs.length);
   renderMorph();
   renderAll();

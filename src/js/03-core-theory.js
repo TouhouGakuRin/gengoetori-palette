@@ -128,14 +128,19 @@ const REF_MAJOR = [0, 2, 4, 5, 7, 9, 11];   // 本位大调
 const REF_MINOR = [0, 2, 3, 5, 7, 8, 10];   // 自然小调
 
 /*
- * 拿「同主音的大调或自然小调」当底：有 ♭3 的跟小调比，没有的跟大调比。
- * 音阶里不在那条参照音阶上的音，就是这个调式的特征音 ——
- * 多利亚的 ♮6、利底亚的 ♯4、弗里几亚的 ♭2、和声小调的 ♮7，都是这么冒出来的。
- * 返回 {refName, hasMinor3, idx, pcs}：idx 是这些音在 mode.pcs 里的下标。
+ * 判断一条音阶该以「自然小调」还是「大调」作底：
+ * 七声直接看第三级（pcs[2] === 3 才是小三度；利底亚增二 / 匈牙利大调的 3 是 ♯2 而非 ♭3）；
+ * 非七声复用 keyColorOf（大调布鲁斯虽含蓝音 ♭3 仍属大调色彩，特征音恰是那个 ♭3）。
  */
+function isMinorRef(mode){
+  const pcs = (mode && mode.pcs) || [];
+  if(pcs.length === 7) return pcs[2] === 3;
+  return keyColorOf(mode) === "minor";
+}
+
 function charNotes(mode){
   const pcs = mode.pcs || [];
-  const hasMinor3 = pcs.indexOf(3) >= 0;
+  const hasMinor3 = isMinorRef(mode);
   const ref = hasMinor3 ? REF_MINOR : REF_MAJOR;
   const idx = [];
   for(let i = 0; i < pcs.length; i++) if(ref.indexOf(pcs[i]) < 0) idx.push(i);

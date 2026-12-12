@@ -5,13 +5,17 @@
 /* ---------- 4. 应用外壳：单例状态 + 视图管线 ---------- */
 
 // state 就是仓库里那个对象：读 state.x 不触发任何事，改值走 store.set(...)
-const store = createStore({ b4:0, b7:0, pentaChord:"tertian",
+const store = createStore({
+  b4: 0, b7: 0, pentaChord: "tertian",
   tone: 0, A: "ion", B: "dor", theme: "dark", chord: 0,
   voicing: "7", oct: 0, a4: 440, inv: 0, spread: "close",
-  tuning: "et", drone: false, timbre: "tri", accent: "ice",
+  tuning: "et", drone: false, timbre: "tri", accent: "cobalt",
+  instView: "piano", reverb: 0.2, libCollapsed: false,
+  stageSpan: 61, stageGuide: true, stageKeys: true, quizFixedTonic: false,
 });
 const state = store.all();
 let droneResumeBound = false;   // 重载后「drone=开」等首个用户手势恢复，避免自动播放策略拦截
+let droneWakeFn = null;
 
 const $ = s => document.querySelector(s);
 const byId = id => MODES.find(m => m.id === id);
@@ -68,23 +72,37 @@ function syncAudioState(){
   const t = tonicObj();
   setTuning(state.tuning || "et", t.pc);
   if(typeof setTimbre === "function") setTimbre(state.timbre || "tri");
+  if(typeof setReverbMix === "function") setReverbMix(state.reverb != null ? state.reverb : 0.2);
   if(typeof droneIsOn === "function"){
+    const unbindDroneWake = () => {
+      if(droneWakeFn && typeof document !== "undefined"){
+        document.removeEventListener("pointerdown", droneWakeFn);
+        document.removeEventListener("keydown", droneWakeFn);
+        droneWakeFn = null;
+      }
+      droneResumeBound = false;
+    };
     if(state.drone){
-      if(droneIsOn()) droneOn(t.pc, state.a4);
-      else if(typeof document !== "undefined" && !droneResumeBound){
+      if(droneIsOn()){
+        unbindDroneWake();
+        droneOn(t.pc, state.a4);
+      } else if(typeof document !== "undefined" && !droneResumeBound){
         /* 重载后 DRONE 是空的：按钮显示「开」却永远静音。注册一次性手势监听，
-           首个点击/按键落在手势内才创建 AudioContext 并把 drone 接回来。 */
+           首个点击/按键落在手势内才创建 AudioContext 并把 drone 接回来；
+           若首个点击正是关闭持续主音的按钮本身，则直接放行不抢先响一声。 */
         droneResumeBound = true;
-        const wake = () => {
-          document.removeEventListener("pointerdown", wake);
-          document.removeEventListener("keydown", wake);
-          droneResumeBound = false;
+        droneWakeFn = (e) => {
+          unbindDroneWake();
+          if(e && e.target && e.target.closest && e.target.closest("#btnDrone,#setDrone")) return;
           if(state.drone && typeof droneOn === "function") droneOn(tonicObj().pc, state.a4);
         };
-        document.addEventListener("pointerdown", wake);
-        document.addEventListener("keydown", wake);
+        document.addEventListener("pointerdown", droneWakeFn);
+        document.addEventListener("keydown", droneWakeFn);
       }
-    }else if(droneIsOn()) droneOff();
+    }else{
+      unbindDroneWake();
+      if(droneIsOn()) droneOff();
+    }
   }
 }
 
@@ -116,14 +134,16 @@ function renderAll(){
 function switchMode(id){
   const m = byId(id);
   if(!m) return;
+  if(typeof clearProgTimers === "function") clearProgTimers();
+  store.set("A", id);   // 走仓库才会持久化（以前重启就丢）
+  const eff = baseMode() || m;
   // 选中级数可能来自音数更多的音阶（如半音阶 VII），不收敛会让和弦谱视图整块崩掉
-  state.chord = clampDeg(state.chord || 0, m);
+  state.chord = clampDeg(state.chord || 0, eff);
   /* 槽位里的级数同理：七声 VI 槽在工作台上选中后切五声，s.d=5 对 5 声越界，
      deck 视图会整块抛错。跟全局音阶走的槽（s.m 为空）在这里一并收敛。 */
   if(typeof deck !== "undefined" && deck && deck.slots){
-    for(const s of deck.slots) if(s && !s.m) s.d = clampDeg(s.d, m);
+    for(const s of deck.slots) if(s && !s.m) s.d = clampDeg(s.d, eff);
   }
-  store.set("A", id);   // 走仓库才会持久化（以前重启就丢）
   renderAll();
-  if(mapState.pos) centerMapOn(id);
+  if(typeof mapState !== "undefined" && mapState && mapState.pos) centerMapOn(id);
 }

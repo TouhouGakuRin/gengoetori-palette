@@ -89,3 +89,97 @@ test("恢复出厂只清 mlab-，不动其他数据", () => {
 test("备份文件名带版本与时间", () => {
   assert.match(api.backupFileName("1.1.1"), /^幻歌鸟调色盘-备份-1\.1\.1-\d{8}-\d{4}\.json$/);
 });
+
+test("拒绝空条目备份（count === 0）", () => {
+  const r1 = api.parseBackup(JSON.stringify({ format: api.BACKUP_FORMAT, version: 1, entries: {} }));
+  assert.equal(r1.ok, false);
+  const r2 = api.parseBackup(JSON.stringify({ format: api.BACKUP_FORMAT, version: 1, entries: { "other": "1" } }));
+  assert.equal(r2.ok, false);
+});
+
+test("导入前校验 file.size、先 suspendSessionSave 与 clearBackupData 再覆盖，重置也先 suspendSessionSave", () => {
+  let suspended = 0, readCalled = 0, toasted = "";
+  const storeStub = { suspendSessionSave(){ suspended++; } };
+  const FileReaderStub = function(){
+    this.readAsText = (file) => {
+      readCalled++;
+      this.result = file._text;
+      if(this.onload) this.onload();
+    };
+  };
+  const env = new Function(
+    "store", "confirm", "toast", "FileReader", "location", "setTimeout",
+    prelude + js + "\nreturn { importBackupFile, resetAllData, ls: localStorage, BACKUP_FORMAT, BACKUP_MAX_BYTES };"
+  )(
+    storeStub,
+    () => true,
+    m => { toasted = m; },
+    FileReaderStub,
+    { reload(){} },
+    () => 0
+  );
+
+  // 1) 超大文件在 readAsText 之前即被拒绝
+  env.importBackupFile({ size: env.BACKUP_MAX_BYTES * 2 + 1, _text: "{}" });
+  assert.equal(readCalled, 0, "超限文件不应进入 FileReader");
+  assert.match(toasted, /超限/);
+
+  // 2) 导入前清空旧 mlab-* 键并暂停会话落盘
+  env.ls.setItem("mlab-old", "stale");
+  env.ls.setItem("mlab-tone", "9");
+  const payload = JSON.stringify({ format: env.BACKUP_FORMAT, version: 1, entries: { "mlab-tone": "2" } });
+  env.importBackupFile({ size: payload.length, _text: payload });
+  assert.equal(suspended, 1);
+  assert.equal(env.ls.getItem("mlab-old"), null, "旧键必须被清除");
+  assert.equal(env.ls.getItem("mlab-tone"), "2");
+
+  // 3) 恢复出厂前同样调用 suspendSessionSave
+  env.resetAllData();
+  assert.equal(suspended, 2);
+  assert.equal(env.ls.getItem("mlab-tone"), null);
+});
+
+test("v2.0 全部新增 mlab-* 键导出、清洗与安全恢复往返", () => {
+  fresh();
+  const v2Keys = {
+    "mlab-inst": "guitar",
+    "mlab-reverb": "0.35",
+    "mlab-lib-col": "1",
+    "mlab-stage-span": "88",
+    "mlab-stage-guide": "1",
+    "mlab-stage-keys": "0",
+    "mlab-quiz-fixed": "1",
+    "mlab-quiz-stats": JSON.stringify({ correct: 12, total: 15, streak: 4, bestStreak: 7 }),
+    "mlab-bpm": "118",
+  };
+  for(const [k, v] of Object.entries(v2Keys)) ls.setItem(k, v);
+
+  const payload = api.backupPayload("2.0.0");
+  assert.deepEqual(Object.keys(payload.entries).sort(), Object.keys(v2Keys).sort());
+
+  api.clearBackupData();
+  assert.equal(api.storageChars(), 0);
+
+  const parsed = api.parseBackup(JSON.stringify(payload));
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.count, Object.keys(v2Keys).length);
+  api.applyBackup(parsed.entries);
+
+  for(const [k, v] of Object.entries(v2Keys)){
+    assert.equal(ls.getItem(k), v, `${k} 应原样恢复`);
+  }
+
+  // 畸形/注入 mlab-quiz-stats 应被安全清洗为非负整数统计
+  const dirty = JSON.stringify({
+    format: api.BACKUP_FORMAT,
+    version: 1,
+    entries: {
+      "mlab-quiz-stats": JSON.stringify({ correct: 99, total: 10, streak: -3, bestStreak: 2, xss: "<img src=x>" }),
+    },
+  });
+  const cleaned = api.parseBackup(dirty);
+  assert.equal(cleaned.ok, true);
+  assert.deepEqual(JSON.parse(cleaned.entries["mlab-quiz-stats"]), {
+    correct: 10, total: 10, streak: 0, bestStreak: 2,
+  });
+});

@@ -11,8 +11,9 @@ const QUAL = {
   "0,4,7,11":"maj7", "0,3,7,11":"m(maj7)", "0,4,7,10":"7", "0,3,7,10":"m7",
   "0,3,6,10":"m7b5", "0,3,6,9":"dim7", "0,4,8,11":"maj7(#5)", "0,4,8,10":"7(#5)",
   "0,4,6,10":"7(b5)", "0,3,8,10":"m7(#5)", "0,5,7,10":"7sus4", "0,2,7,10":"7sus2",
-  "0,4,7,9":"6", "0,3,7,9":"m6", "0,2,6,10":"?", "0,1,6,10":"?", "0,3,6,11":"?",
-  "0,4,6,9":"?", "0,3,7,8":"?", "0,2,7,11":"?"
+  "0,4,7,9":"6", "0,3,7,9":"m6", "0,2,7,9":"6sus2", "0,5,7,11":"maj7sus4",
+  "0,2,7,11":"maj7sus2", "0,3,6,11":"dim(maj7)", "0,2,6,10":"?", "0,1,6,10":"?",
+  "0,4,6,9":"?", "0,3,7,8":"?"
 };
 
 // 查不到现成名字时用的兜底：把音程写成 9 / 11 / 13 这类通用叫法
@@ -52,10 +53,12 @@ function clampDeg(idx, mode){
 
 // 和弦音数：七声取 4（七和弦），五/六声只有 3 个不重复的「隔一音」位置；
 // 五声 + 五度叠置时按「三音/四音」开关取 3/4（与筹码的默认路径同一个口径）
-function chordSize(mode, voicing){
+function chordSize(mode, voicing, opts){
   const n = mode.pcs.length;
-  const v = voicing || (typeof state !== "undefined" ? state.voicing : "7") || "7";
-  if(n === 5 && typeof state !== "undefined" && state.pentaChord === "quintal") return v === "3" ? 3 : 4;
+  const o = opts || {};
+  const v = voicing || o.voicing || (typeof state !== "undefined" ? state.voicing : "7") || "7";
+  const pcMode = o.pentaChord !== undefined ? o.pentaChord : (typeof state !== "undefined" ? state.pentaChord : "tertian");
+  if(n === 5 && pcMode === "quintal") return v === "3" ? 3 : 4;
   if(v === "3") return Math.min(3, Math.ceil(n / 2));
   return Math.min(4, Math.max(3, Math.ceil(n / 2)));
 }
@@ -64,31 +67,33 @@ function chordSize(mode, voicing){
 // 五声纵合：在音阶内按纯五度往上叠（宫 → 徵 → 商 → 羽）
 // 三度叠置在五声音阶里会得到 1-3-6 这种「缺一个音」的和弦，五度叠置才是它的本色。
 function quintalDegrees(m, idx, size){
-  // 五度相生链：宫 → 徵 → 商 → 羽 → 角，在这个链上取相邻的三个音
+  // 五度相生链：宫 → 徵 → 商 → 羽 → 角，在这个链上取相邻的若干音
   // （从 宫 起 C G D / G D A / D A E / A E C / E C G，每个都是站得住的三音和弦）
+  const pcs = m.pcs;
+  const want = Math.max(2, Math.min(pcs.length, Math.round(size || 3)));
   const names = m.degNames || [];
   const chain = ["宫", "徵", "商", "羽", "角"].map(nm => names.indexOf(nm)).filter(i => i >= 0);
   if(chain.length === 5){
     const k = chain.indexOf(idx);
     if(k >= 0){
       const out = [];
-      for(let i = 0; i < size; i++) out.push(chain[(k + i) % 5]);
+      for(let i = 0; i < want; i++) out.push(chain[(k + i) % 5]);
       return out;
     }
   }
   // 兜底（没有宫商角徵羽标记的五声音阶）：按纯五度往上找
-  const pcs = m.pcs, out = [idx];
+  const out = [idx];
   let cur = pcs[idx];
-  for(let k = 1; k < size; k++){
+  for(let k = 1; k < want; k++){
     const j = pcs.indexOf(((cur + 7) % 12 + 12) % 12);
     if(j < 0 || out.indexOf(j) >= 0) break;
     out.push(j);
     cur = pcs[j];
   }
-  /* 日本五声（都节/平调子/岩户）里找不到连续纯五度，上面会 break 到只剩 1 个音，
-     以前直接返回会产出 sym="()" 的空和弦并污染 SATB / MIDI。补不到三音就退回默认叠法。 */
-  if(out.length < Math.min(3, size)){
-    const alt = [], n = pcs.length, cap = Math.min(Math.max(size, 3), chordDegreeMax(n));
+  /* 日本五声（都节/平调子/岩户）里连续纯五度常常不足请求音数，
+     以前在 size=4/3 音链时被截断、size=2 时被撑成 3 音；凑不满请求音数就退回默认叠法按 want 取齐。 */
+  if(out.length < want){
+    const alt = [], n = pcs.length, cap = Math.min(want, chordDegreeMax(n));
     for(let k = 0; k < cap; k++){
       const j = (idx + 2 * k) % n;
       if(alt.indexOf(j) >= 0) break;
@@ -102,7 +107,8 @@ function quintalDegrees(m, idx, size){
 // 取「隔一个音阶音」的 n 个下标：i, i+2, i+4 …（对任意音数都成立，偶数音数也不会重复）
 // 五声且用户选了「五度叠置」时，改走 quintalDegrees —— 显式给的音数也走五度链，
 // 否则进行台槽位（显式音数）会和筹码（默认路径）取到两组不同的音。
-function chordDegrees(idx, voicing, mode, size){
+function chordDegrees(idx, voicing, mode, size, opts){
+  const o = opts || {};
   const m = mode
     || (typeof baseMode === "function" ? baseMode() : null)
     || (typeof byId === "function" && typeof state !== "undefined" ? byId(state.A) : null);
@@ -110,11 +116,13 @@ function chordDegrees(idx, voicing, mode, size){
   idx = clampDeg(idx, m);          // 外部传入的级数先收敛，负数取模也不再出错
   const cap = Math.min(CHORD_MAX, n);
   const want = size ? Math.max(2, Math.min(cap, Math.round(size))) : 0;
-  const useQ = m && n === 5 && typeof state !== "undefined" && state.pentaChord === "quintal";
+  const effV = voicing || o.voicing || (typeof state !== "undefined" ? state.voicing : "7") || "7";
+  const pcMode = o.pentaChord !== undefined ? o.pentaChord : (typeof state !== "undefined" ? state.pentaChord : "tertian");
+  const useQ = m && n === 5 && pcMode === "quintal";
   if(useQ){
-    return quintalDegrees(m, idx, want || (voicing === "3" ? 3 : 4));
+    return quintalDegrees(m, idx, want || (effV === "3" ? 3 : 4));
   }
-  const s = want || chordSize(m || {pcs: new Array(7).fill(0)}, voicing);
+  const s = want || chordSize(m || {pcs: new Array(7).fill(0)}, effV, o);
   /* 隔一个音取和弦音：绕回同一个音就停（音阶只有 6 个音时，第 4 个音会绕回根音，
      以前会叠出 0-4-8-0 这种重复音的和弦）。 */
   const out = [];
@@ -165,19 +173,26 @@ function symbolOf(iv){
   let sym = QUAL[key];
   if(sym === undefined || sym === "?"){
     const tri = QUAL[iv.slice(0,3).join(",")];
-    if(tri !== undefined && tri !== "?" && iv.length <= 4) sym = tri + (iv.length > 3 ? "+" : "");
-    else sym = "(" + ivLabel(iv) + ")";
+    if(tri !== undefined && tri !== "?" && iv.length === 4){
+      const extra = IV_LABEL[iv[3]] || EXT_LABEL[iv[3]] || String(iv[3]);
+      if(!tri) sym = `(add${extra})`;
+      else if(tri.endsWith(")")) sym = tri.slice(0, -1) + "·" + extra + ")";
+      else sym = `${tri}(${extra})`;
+    } else {
+      sym = "(" + ivLabel(iv) + ")";
+    }
   } else if(sym.indexOf("?") >= 0){
     sym = sym.replace("?", ivLabel(iv));
   }
   return sym;
 }
 
-function chordOf(mode, idx, voicing, size){
-  const v = voicing || state.voicing || "7";
+function chordOf(mode, idx, voicing, size, opts){
+  const o = opts || {};
+  const v = voicing || o.voicing || (typeof state !== "undefined" ? state.voicing : "7") || "7";
   const pcs = mode.pcs;
   idx = clampDeg(idx, mode);       // degs 按归一后的 idx 生成，pcs[idx] 必须是同一个
-  const idxs = chordDegrees(idx, v, mode, size);
+  const idxs = chordDegrees(idx, v, mode, size, o);
   const iv = idxs.map(j => (pcs[j] - pcs[idx] + 12) % 12).sort((a,b)=>a-b);
   return {idx, tones: idxs.map(j => pcs[j]), iv, sym: symbolOf(iv), key: iv.join(","), degs: idxs};
 }
@@ -185,10 +200,12 @@ function chordOf(mode, idx, voicing, size){
 function chordVoicing(mode, idx, opts){
   const o = opts || {};
   idx = clampDeg(idx, mode);
-  const degs = chordDegrees(idx, o.voicing, mode, o.size);
+  const degs = chordDegrees(idx, o.voicing, mode, o.size, o);
   const n = degs.length;
-  const inv = Math.min(Math.max(o.inv !== undefined ? o.inv : (state.inv || 0), 0), n - 1);
-  const open = (o.spread || state.spread) === "open";
+  const rawInv = o.inv !== undefined ? o.inv : (typeof state !== "undefined" ? (state.inv || 0) : 0);
+  const invNum = Math.round(Number(rawInv));
+  const inv = isFinite(invNum) ? Math.min(Math.max(invNum, 0), n - 1) : 0;
+  const open = (o.spread || (typeof state !== "undefined" ? state.spread : "close")) === "open";
   const rels = degs.map(j => (mode.pcs[j] - mode.pcs[idx] + 12) % 12);
   const order = [];
   for(let k = 0; k < n; k++) order.push((k + inv) % n);
@@ -227,3 +244,188 @@ function chordVoicing(mode, idx, opts){
 }
 
 const INV_LABEL = ["原位", "第一转位", "第二转位", "第三转位"];
+
+/* ── 实时和弦识别：任意按下的 MIDI 音符集合 → 和弦记号、根音、斜杠低音、品质与调内级数 ── */
+const ID_CHROM_DEFAULT = ["C","C#","D","Eb","E","F","F#","G","Ab","A","Bb","B"];
+const ID_CHROM_SHARP   = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+const ID_CHROM_FLAT    = ["C","Db","D","Eb","E","F","Gb","G","Ab","A","Bb","B"];
+const ID_DEG_ROMAN     = ["I","bII","II","bIII","III","IV","#IV","V","bVI","VI","bVII","VII"];
+const ID_FLAT_TONICS   = [5, 10, 3, 8];
+
+// 音程模式表：{ sym: 和弦后缀, quality: 标准品质名, cn: 中文品质名, pri: 匹配优先级, minor: 级数是否小写, romanSuffix: 级数后缀 }
+const CHORD_ID_TABLE = {
+  // 三和弦与挂留
+  "0,4,7":        {sym:"",          quality:"major",      cn:"大三和弦",     pri:100, minor:false, rs:""},
+  "0,3,7":        {sym:"m",         quality:"minor",      cn:"小三和弦",     pri:100, minor:true,  rs:""},
+  "0,3,6":        {sym:"dim",       quality:"dim",        cn:"减三和弦",     pri:92,  minor:true,  rs:"°"},
+  "0,4,8":        {sym:"aug",       quality:"aug",        cn:"增三和弦",     pri:90,  minor:false, rs:"+"},
+  "0,5,7":        {sym:"sus4",      quality:"sus4",       cn:"挂四和弦",     pri:86,  minor:false, rs:"sus4"},
+  "0,2,7":        {sym:"sus2",      quality:"sus2",       cn:"挂二和弦",     pri:84,  minor:false, rs:"sus2"},
+  "0,4,6":        {sym:"(b5)",      quality:"major(b5)",  cn:"大三降五",     pri:72,  minor:false, rs:"(b5)"},
+  // 省五音三音七和弦（爵士壳式排列）
+  "0,4,10":       {sym:"7(no5)",    quality:"dom7",       cn:"属七(省五)",   pri:78,  minor:false, rs:"7"},
+  "0,4,11":       {sym:"maj7(no5)", quality:"maj7",       cn:"大七(省五)",   pri:78,  minor:false, rs:"maj7"},
+  "0,3,10":       {sym:"m7(no5)",   quality:"m7",         cn:"小七(省五)",   pri:78,  minor:true,  rs:"7"},
+  // 七和弦与六和弦、加九和弦
+  "0,4,7,11":     {sym:"maj7",      quality:"maj7",       cn:"大七和弦",     pri:106, minor:false, rs:"maj7"},
+  "0,4,7,10":     {sym:"7",         quality:"dom7",       cn:"属七和弦",     pri:106, minor:false, rs:"7"},
+  "0,3,7,10":     {sym:"m7",        quality:"m7",         cn:"小七和弦",     pri:106, minor:true,  rs:"7"},
+  "0,3,6,10":     {sym:"m7b5",      quality:"half-dim7",  cn:"半减七和弦",   pri:102, minor:true,  rs:"ø7"},
+  "0,3,6,9":      {sym:"dim7",      quality:"dim7",       cn:"减七和弦",     pri:98,  minor:true,  rs:"°7"},
+  "0,3,7,11":     {sym:"m(maj7)",   quality:"m(maj7)",    cn:"小大七和弦",   pri:98,  minor:true,  rs:"(maj7)"},
+  "0,4,8,11":     {sym:"maj7(#5)",  quality:"maj7(#5)",   cn:"增大七和弦",   pri:94,  minor:false, rs:"+maj7"},
+  "0,4,8,10":     {sym:"7(#5)",     quality:"dom7(#5)",   cn:"增属七和弦",   pri:94,  minor:false, rs:"+7"},
+  "0,4,6,10":     {sym:"7(b5)",     quality:"dom7(b5)",   cn:"属七降五",     pri:94,  minor:false, rs:"7(b5)"},
+  "0,5,7,10":     {sym:"7sus4",     quality:"7sus4",      cn:"属七挂四",     pri:92,  minor:false, rs:"7sus4"},
+  "0,2,7,10":     {sym:"7sus2",     quality:"7sus2",      cn:"属七挂二",     pri:88,  minor:false, rs:"7sus2"},
+  "0,5,7,11":     {sym:"maj7sus4",  quality:"maj7sus4",   cn:"大七挂四",     pri:88,  minor:false, rs:"maj7sus4"},
+  "0,4,7,9":      {sym:"6",         quality:"6",          cn:"大六和弦",     pri:90,  minor:false, rs:"6"},
+  "0,3,7,9":      {sym:"m6",        quality:"m6",         cn:"小六和弦",     pri:90,  minor:true,  rs:"6"},
+  "0,2,4,7":      {sym:"add9",      quality:"add9",       cn:"加九大三",     pri:94,  minor:false, rs:"add9"},
+  "0,2,3,7":      {sym:"m(add9)",   quality:"m(add9)",    cn:"加九小三",     pri:94,  minor:true,  rs:"add9"},
+  "0,4,5,7":      {sym:"add11",     quality:"add11",      cn:"加十一大三",   pri:84,  minor:false, rs:"add11"},
+  "0,3,5,7":      {sym:"m(add11)",  quality:"m(add11)",   cn:"加十一小三",   pri:84,  minor:true,  rs:"add11"},
+  // 九/十一/十三和弦
+  "0,2,4,7,11":   {sym:"maj9",      quality:"maj9",       cn:"大九和弦",     pri:110, minor:false, rs:"maj9"},
+  "0,2,4,7,10":   {sym:"9",         quality:"dom9",       cn:"属九和弦",     pri:110, minor:false, rs:"9"},
+  "0,2,3,7,10":   {sym:"m9",        quality:"m9",         cn:"小九和弦",     pri:110, minor:true,  rs:"9"},
+  "0,1,4,7,10":   {sym:"7(b9)",     quality:"dom7(b9)",   cn:"属七降九",     pri:105, minor:false, rs:"7(b9)"},
+  "0,3,4,7,10":   {sym:"7(#9)",     quality:"dom7(#9)",   cn:"属七升九",     pri:105, minor:false, rs:"7(#9)"},
+  "0,2,4,7,9":    {sym:"6/9",       quality:"6/9",        cn:"六九和弦",     pri:98,  minor:false, rs:"6/9"},
+  "0,2,3,7,9":    {sym:"m6/9",      quality:"m6/9",       cn:"小六九和弦",   pri:96,  minor:true,  rs:"6/9"},
+  "0,2,5,7,10":   {sym:"9sus4",     quality:"9sus4",      cn:"属九挂四",     pri:98,  minor:false, rs:"9sus4"},
+  "0,2,4,6,7,11": {sym:"maj9(#11)", quality:"maj9(#11)",  cn:"大九升十一",   pri:108, minor:false, rs:"maj9(#11)"},
+  "0,2,4,6,7,10": {sym:"9(#11)",    quality:"dom9(#11)",  cn:"属九升十一",   pri:108, minor:false, rs:"9(#11)"},
+  "0,2,3,5,7,10": {sym:"m11",       quality:"m11",        cn:"小十一和弦",   pri:108, minor:true,  rs:"11"},
+  "0,2,4,7,9,10": {sym:"13",        quality:"dom13",      cn:"属十三和弦",   pri:108, minor:false, rs:"13"},
+  "0,2,4,7,9,11": {sym:"maj13",     quality:"maj13",      cn:"大十三和弦",   pri:108, minor:false, rs:"maj13"},
+  "0,2,3,7,9,10": {sym:"m13",       quality:"m13",        cn:"小十三和弦",   pri:108, minor:true,  rs:"13"}
+};
+
+function idInversionOf(rootPc, bassPc, iv){
+  if(rootPc === bassPc) return 0;
+  const rel = ((bassPc - rootPc) % 12 + 12) % 12;
+  const idx = iv.indexOf(rel);
+  if(idx <= 0) return -1;
+  return Math.min(idx, 3);
+}
+
+function identifyChord(midis, tonicPc, opts){
+  if(!Array.isArray(midis) || !midis.length) return null;
+  const sorted = midis.map(Number).filter(isFinite).sort((a, b) => a - b);
+  if(!sorted.length) return null;
+  const o = opts || {};
+  const rawT = (tonicPc && typeof tonicPc === "object") ? tonicPc.pc : tonicPc;
+  const hasTonic = rawT !== undefined && rawT !== null && rawT !== "" && isFinite(Number(rawT));
+  const tpc = hasTonic ? (((Math.round(Number(rawT)) % 12) + 12) % 12) : null;
+  const names = o.flat === true
+    ? ID_CHROM_FLAT
+    : (o.flat === false
+      ? ID_CHROM_SHARP
+      : (hasTonic && ID_FLAT_TONICS.indexOf(tpc) >= 0 ? ID_CHROM_FLAT : ID_CHROM_DEFAULT));
+
+  const bassPc = ((Math.round(sorted[0]) % 12) + 12) % 12;
+  const pcs = [];
+  for(const m of sorted){
+    const pc = ((Math.round(m) % 12) + 12) % 12;
+    if(pcs.indexOf(pc) < 0) pcs.push(pc);
+  }
+
+  const formatDegree = (rootPc, minor, rs) => {
+    if(!hasTonic) return "";
+    const rel = ((rootPc - tpc) % 12 + 12) % 12;
+    let base = ID_DEG_ROMAN[rel];
+    if(minor) base = base.toLowerCase();
+    return base + (rs || "");
+  };
+
+  // 单音
+  if(pcs.length === 1){
+    const rn = names[bassPc];
+    const deg = formatDegree(bassPc, false, "");
+    return {
+      symbol: rn,
+      rootPc: bassPc,
+      bassPc: bassPc,
+      quality: "note",
+      degrees: deg,
+      inversion: 0,
+      label: deg ? `${rn} · 单音 · ${deg}` : `${rn} · 单音`
+    };
+  }
+
+  // 双音
+  if(pcs.length === 2){
+    const iv = [0, ((pcs[1] - bassPc) % 12 + 12) % 12];
+    const symPart = symbolOf(iv);
+    const isPower = iv[1] === 7;
+    const isMin3 = iv[1] === 3;
+    const rn = names[bassPc];
+    const symbol = rn + symPart;
+    const quality = isPower ? "5" : ("dyad" + symPart);
+    const cn = isPower ? "五度和弦" : (isMin3 ? "小三度双音" : (iv[1] === 4 ? "大三度双音" : "双音"));
+    const deg = formatDegree(bassPc, isMin3, isPower ? "5" : "");
+    return {
+      symbol,
+      rootPc: bassPc,
+      bassPc: bassPc,
+      quality,
+      degrees: deg,
+      inversion: 0,
+      label: deg ? `${symbol} · ${cn} · ${deg}` : `${symbol} · ${cn}`
+    };
+  }
+
+  // 三音及以上：枚举每个音作候选根音，按和弦词典 + 原位低音加分评选最佳解释
+  let best = null;
+  for(const candRoot of pcs){
+    const iv = pcs.map(p => ((p - candRoot) % 12 + 12) % 12).sort((a, b) => a - b);
+    const key = iv.join(",");
+    const hit = CHORD_ID_TABLE[key];
+    let symPart, quality, cn, pri, minor, rs;
+    if(hit){
+      symPart = hit.sym;
+      quality = hit.quality;
+      cn = hit.cn;
+      pri = hit.pri;
+      minor = hit.minor;
+      rs = hit.rs;
+    } else {
+      symPart = symbolOf(iv);
+      const sc = splitCore(iv);
+      const hasMin3 = iv.indexOf(3) >= 0 && iv.indexOf(4) < 0;
+      const hasMaj3 = iv.indexOf(4) >= 0;
+      quality = symPart || "major";
+      cn = sc ? "复合和弦" : "音簇和弦";
+      pri = sc ? 74 : (QUAL[key] !== undefined && QUAL[key] !== "?" ? 68 : 40);
+      minor = hasMin3 && !hasMaj3;
+      rs = symPart;
+    }
+    const bassBonus = candRoot === bassPc ? 20 : 0;
+    const score = pri + bassBonus;
+    if(!best || score > best.score){
+      best = {rootPc: candRoot, iv, symPart, quality, cn, minor, rs, score};
+    }
+  }
+
+  const rootName = names[best.rootPc];
+  const bassName = names[bassPc];
+  const isSlash = bassPc !== best.rootPc;
+  const symbol = rootName + best.symPart + (isSlash ? "/" + bassName : "");
+  const inv = idInversionOf(best.rootPc, bassPc, best.iv);
+  const invText = inv > 0 && INV_LABEL[inv] ? INV_LABEL[inv] : (isSlash ? "斜杠低音" : "");
+  const deg = formatDegree(best.rootPc, best.minor, best.rs);
+  const parts = [symbol, best.cn];
+  if(deg) parts.push(deg);
+  if(invText) parts.push(invText);
+
+  return {
+    symbol,
+    rootPc: best.rootPc,
+    bassPc,
+    quality: best.quality,
+    degrees: deg,
+    inversion: inv,
+    label: parts.join(" · ")
+  };
+}

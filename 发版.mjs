@@ -26,8 +26,11 @@ const FAST = argv.has("--fast");
 const ONLY_BUILD = argv.has("--build");
 
 const version = fs.readFileSync(path.join(HERE, "VERSION"), "utf8").trim();
-// PR #1 之后的第二轮回归（tests/pr2-regression.test.mjs）必须进发版闸门，别漏跑
-const SUITES = ["core", "key", "staff", "state", "satb", "rhythm", "map", "deck", "ear", "borrow", "settings", "link", "modules", "backup", "pr2-regression"];
+const testsDir = path.join(HERE, "tests");
+const SUITES = fs.existsSync(testsDir)
+  ? fs.readdirSync(testsDir).filter(f => f.endsWith(".test.mjs")).sort().map(f => f.slice(0, -9))
+  : [];
+if (!SUITES.length) fail("tests/ 下没有找到任何 *.test.mjs");
 const LOG_DIR = path.join(os.tmpdir(), "gengoetori-release");
 fs.mkdirSync(LOG_DIR, { recursive: true });
 
@@ -53,6 +56,7 @@ function run(script, args = [], tag = "run") {
 /* ---------- 1. 构建网页版 ---------- */
 say(`· 版本 ${version} — 构建网页版`);
 const built = run("build.mjs", [], "build");
+if (!built.ok) fail(`构建失败（退出码 ${built.code}）：\n${built.out}`);
 const builtLine = (built.out.match(/built index\.html.*/) || [""])[0];
 if (!fs.existsSync(path.join(HERE, "index.html"))) fail("构建失败：没有生成 index.html\n" + built.out);
 say(`  ${builtLine || "index.html 已更新"}`);
@@ -121,9 +125,12 @@ const webName = `幻歌鸟调色盘-${version}-web.zip`;
 const webPath = path.join(releaseDir, webName);
 fs.rmSync(webPath, { force: true });
 if (process.platform === "win32") {
-  execFileSync("powershell", ["-NoProfile", "-Command",
-    `Compress-Archive -Path '${webStage}\\*' -DestinationPath '${webPath}' -CompressionLevel Optimal`],
-    { stdio: "inherit" });
+  execFileSync(
+    "powershell",
+    ["-NoProfile", "-Command",
+      "Get-ChildItem -LiteralPath $env:ZIP_SRC -Force | Compress-Archive -DestinationPath $env:ZIP_DST -CompressionLevel Optimal"],
+    { stdio: "inherit", env: { ...process.env, ZIP_SRC: webStage, ZIP_DST: webPath } }
+  );
 } else {
   execFileSync("zip", ["-r", webPath, "."], { cwd: webStage, stdio: "inherit" });
 }
@@ -134,12 +141,24 @@ say(`  ${webName}  (${(webBuf.length / 1048576).toFixed(2)} MB)`);
 const exePath = path.join(HERE, "packaging-webview2", "out", "幻歌鸟调色盘.exe");
 const exeSize = fs.existsSync(exePath) ? fs.statSync(exePath).size : null;
 
-/* 提交号：直接读 .git，不调 git（子进程限制） */
+/* 提交号：直接读 .git，不调 git（子进程限制）；支持 packed-refs */
 function headHash() {
   try {
-    const head = fs.readFileSync(path.join(HERE, ".git", "HEAD"), "utf8").trim();
+    const gitDir = path.join(HERE, ".git");
+    const head = fs.readFileSync(path.join(gitDir, "HEAD"), "utf8").trim();
     if (head.startsWith("ref: ")) {
-      return fs.readFileSync(path.join(HERE, ".git", head.slice(5)), "utf8").trim().slice(0, 12);
+      const ref = head.slice(5).trim();
+      const loose = path.join(gitDir, ref);
+      if (fs.existsSync(loose)) return fs.readFileSync(loose, "utf8").trim().slice(0, 12);
+      const packed = path.join(gitDir, "packed-refs");
+      if (fs.existsSync(packed)) {
+        for (const line of fs.readFileSync(packed, "utf8").split(/\r?\n/)) {
+          if (!line || line.startsWith("#") || line.startsWith("^")) continue;
+          const [hash, name] = line.split(" ");
+          if (name === ref && hash) return hash.trim().slice(0, 12);
+        }
+      }
+      return null;
     }
     return head.slice(0, 12);
   } catch { return null; }

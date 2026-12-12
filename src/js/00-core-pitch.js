@@ -74,13 +74,21 @@ function spell(mode, tonic){
   return out;
 }
 
-function midiName(m){ return PITCH_NAMES[m % 12] + (Math.floor(m/12) - 1); }
+function midiName(m){
+  const n = Math.round(Number(m));
+  if(!isFinite(n)) return "";
+  return PITCH_NAMES[((n % 12) + 12) % 12] + (Math.floor(n / 12) - 1);
+}
 
 function octaveFor(li, midi){
+  const m = Number(midi);
+  if(!isFinite(m)) return 4;
+  if(!Number.isInteger(li) || li < 0 || li >= 7) return Math.floor(m / 12) - 1;
+  const basePc = LPC[LETTERS[li]];
   let best = null;
-  for(let o = 0; o <= 8; o++){          // 0 组也进搜索：A0/B0(midi 21/23) 不该被挤进第 1 组
-    const nat = 12 * (o + 1) + LPC[LETTERS[li]];
-    const d = Math.abs(midi - nat);
+  for(let o = -1; o <= 9; o++){          // 覆盖 -1..9 组：A0/B0(midi 21/23) 不该被挤进第 1 组
+    const nat = 12 * (o + 1) + basePc;
+    const d = Math.abs(m - nat);
     if(!best || d < best.d) best = {o, d};
   }
   return best.o;

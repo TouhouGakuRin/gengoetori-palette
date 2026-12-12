@@ -4,7 +4,7 @@
 
 幻歌鸟调色盘是一个**音阶色彩实验室**。它把 Scale Color（音阶的色彩感）和 Scale Chord（音阶自己长出来的和弦）放进同一张桌子：左边 60 条音阶，中间一条音阶的五线谱与七个和弦，下面五个调式邻居，右边一台能直接排进行的钢琴谱。给视唱练耳和作曲入门的人一个**可以反复听、反复比、看得见颜色**的环境。
 
-作者 **TouhouGakurin** · 社团「幻歌鸟与风声之乐」· MIT License
+作者 **TouhouGakurin** · 社团「幻歌鸟与风声之乐」· MIT License · 当前版本 **v2.0.0**
 
 ![界面总览](docs/shot-main.png)
 
@@ -16,8 +16,20 @@
 | **看见颜色** | 大调 / 属 / 小调 / 增三 / 混三 / 无三度 六种色彩分类，按色彩、按来源、按风格、按亮度序都能排 |
 | **听见特征** | 特征音染色（跟本位大小调比）、持续主音、播放时逐音高亮、十二平均律 / 纯律一键切换 |
 | **看懂和弦** | 七个级数和弦、三 / 七和弦、密集 / 开放排列、四转位；平行调借用与副属和弦可以直接试听 |
-| **写下去** | 八槽进行台，每槽可设时值与休止，自带拍号 / 小节线 / 附点 / 延音线；四部和声自动配声并按规矩检错，违规在谱面上打点 |
-| **带得走** | 谱面导出 SVG / PNG（自包含）、整页打印成讲义、URL 记住当前状态、导出 `.mid` 拖进 Cubase |
+| **写下去** | 底部常驻可折叠 8 槽进行台 Dock，支持 0.5–4 拍与休止、7 种拍号与八分自动符杠、Lookahead 节拍器；四部和声支持声部锁定、红弧连线与一键修复 |
+| **实时演奏** | PianoTeq 风格桌面钢琴演奏台（49/61/88 键、滑奏与双排 QWERTY、调式引导灯、实时和弦识别与一键捕获），支持双向 WebMIDI |
+| **带得走** | 谱面导出 MusicXML 4.0 / SVG / PNG（自包含）、整页打印讲义、URL 记住当前状态、导出 `.mid` 拖进 DAW |
+
+## v2.0.0 新功能亮点
+
+- **四套工作室材质主题与矿物颜料主色**：提供暖纸 `light`、墨岩 `dark`、青石 `slate`、炭黑 `carbon` 四套主题，搭配钴蓝、朱砂、青瓷、赭石四组矿物主色；全界面采用统一 `1.5px` 线性 SVG 图标，零 Emoji 装饰。
+- **底部常驻可折叠 8 槽迷你进行台 Dock**：折叠态即可预览与点击试听 8 个和弦槽、拖放调序、实时查看 SATB 违规计数；展开后支持 0.5–4 拍时值、声部锁定（S/B）与一键修复建议。
+- **Lookahead 节拍器与 7 拍号 / 八分自动符杠**：内置 `4/4`、`3/4`、`2/4`、`6/8`、`12/8`、`5/4`、`7/8` 七种拍号与 0.5 拍八分音符自动符杠分组，配备播放/暂停/循环与脉冲 LED 节拍器。
+- **7 类高阶和声与负和声镜像**：扩展平行调借用、副属/重属、三全音替代、增六和弦、II-V 链、模态互换与负和声对称轴可视化及一键试听/加入进行台。
+- **五声雅乐 / 清乐 / 燕乐三七声预设**：一键切换传统三类七声偏音组合，并与旋宫、谱面阶名及五度叠置联动。
+- **交互式钢琴与吉他指板**：音阶详情页内置可点击试听的钢琴键盘与吉他指板，实时标示主音、调内音与特征音。
+- **PianoTeq 风格桌面实时钢琴演奏台与双向 WebMIDI**：支持 49/61/88 键立体琴键与偏心黑键、鼠标纵深力度滑奏、双排 QWERTY 键盘 + 延音踏板、初学者调式引导灯、实时和弦识别 OLED HUD 与一键捕获至进行台，并支持 WebMIDI 双向收发。
+- **MusicXML 4.0 导出与全量测试**：支持导出标准 MusicXML 4.0 乐谱（含多声部闭合符杠与调号），工程配备 20 套 280 项自动化测试全覆盖。
 
 ## 三种用法
 
@@ -53,13 +65,16 @@ node packaging-webview2\make-webview2.mjs --dist   :: 只打 WebView2 宿主（�
 
 ## 测试
 
-十一套、113 个断言，全部离线：
+二十套、280 项测试，全部离线：
 
 ```bat
-node tests\core.test.mjs     node tests\key.test.mjs      node tests\staff.test.mjs
-node tests\state.test.mjs    node tests\satb.test.mjs     node tests\rhythm.test.mjs
-node tests\map.test.mjs      node tests\deck.test.mjs     node tests\ear.test.mjs
-node tests\borrow.test.mjs   node tests\settings.test.mjs
+node tests\core.test.mjs         node tests\key.test.mjs          node tests\staff.test.mjs
+node tests\state.test.mjs        node tests\satb.test.mjs         node tests\rhythm.test.mjs
+node tests\map.test.mjs          node tests\deck.test.mjs         node tests\ear.test.mjs
+node tests\borrow.test.mjs       node tests\settings.test.mjs     node tests\link.test.mjs
+node tests\modules.test.mjs      node tests\backup.test.mjs       node tests\pr2-regression.test.mjs
+node tests\musicxml.test.mjs     node tests\midi-live.test.mjs    node tests\instruments.test.mjs
+node tests\stage.test.mjs        node tests\bundle.test.mjs
 ```
 
 ## 许可与致谢
@@ -191,6 +206,7 @@ node tests\borrow.test.mjs   node tests\settings.test.mjs
 
 ## 版本记录
 
+- **2.0.0**（2026-12-13）界面与交互全面升级：推出暖纸/墨岩/青石/炭黑四套工作室主题与四组矿物主色（全线性 SVG 图标、零 Emoji）；新增底部常驻可折叠 8 槽迷你进行台 Dock、Lookahead 节拍器与 7 拍号/0.5 拍八分自动符杠、SATB 声部锁定与一键修复、7 类高阶和声与负和声镜像、五声雅乐/清乐/燕乐三七声预设、交互式钢琴/吉他指板、PianoTeq 风格 49/61/88 键实时演奏台与双向 WebMIDI、MusicXML 4.0 导出；补齐 20 套 280 项自动化测试并修复多项跨模块边界问题。
 - **1.1.5**（2026-11-14）正确性与安全收尾：分享链接/备份里的和弦文本不再能注入 HTML（入口白名单清洗 + 出口转义）；切调式后级数越界不再让和弦谱与进行台编辑器整块停更；听辨测验的纯律音准、SATB 平行五/八度的方向判据、借用和弦的级数记号、6/8 拍时值名、五度叠置在日本五声里被截成一个音——一并修正。听感：进行台在纯律 + A4≠440 时基准错、drone 不跟 A4、播放中切卡被过期定时器抢回高亮、A/B 差异音不跟八度，都已修。导出：特征音暖色不再丢，桌面版把 Bravura 以 base64 内嵌进 SVG。口径：A/B 对比改看「耳朵听到的那条音阶」（含偏音与变形，撞音去重），「五度叠置」只对纯五声成立（加偏音时留在原位但不可选）。
 - **1.1.4**（2026-10-30）便携兜底：数据根默认落在 exe 旁的 `userdata\`，不再依赖 `%LOCALAPPDATA%`——被组策略锁死用户目录的机器也能跑；日志在主目录写不进去时退到临时目录；同版本附带纯网页包（零依赖）。
 - **1.1.3**（2026-10-30）数据根按 LocalAppData→AppData→Temp 逐级回退，直接显示 mkdir 的真实错误码，弹窗消息修成正常换行。
@@ -407,8 +423,8 @@ build.mjs        ← node build.mjs：把 src/js/*.js 按文件名排序拼进 s
 发版.mjs          ← node 发版.mjs：构建 + 测试 + 打包 + 归位到 release\
 VERSION          ← 版本号只改这里
 src/shell.html   ← 骨架，/*@JS*/ 是脚本插入点
-src/js/          ← 00–09 core（纯）/ 10 声音 / 20–30 渲染（纯）/ 40–51 视图 / 60 启动
-tests/           ← 11 套：core key staff state satb rhythm map deck ear borrow settings
+src/js/          ← 00–09b core（纯）/ 10–11 声音与MIDI / 20–35 渲染与乐器 / 40–52 视图 / 60 启动（共 35 模块）
+tests/           ← 20 套（280 项测试），含核心乐理、五线谱、进行台、演奏台、WebMIDI、MusicXML 与打包校验
 fonts/           ← Bravura.otf（SMuFL 雕版字体）+ OFL 授权
 packaging-webview2/ ← Windows 宿主：Host.cs（WinForms + WebView2）+ make-webview2.mjs
 release/         ← 正式产物 zip + manifest.json（不入库）

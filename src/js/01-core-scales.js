@@ -129,7 +129,7 @@ const MODES = [
 
   {id:"phr3", src:"harmonic", rot:5, cn:"弗里几亚还原三 · 属和弦", n:"Phrygian ♮3",
    traits:["大三度配降二降六","西班牙与中东"],
-   about:"属功能上的弗里几亚，也叫西班牙音阶、双和声大调音阶。",
+   about:"属功能上的弗里几亚，也叫西班牙弗里几亚或希贾兹音阶（和声小调第五旋法）。",
    pcs:[0,1,4,5,7,8,10]},
 
   {id:"lyd2", src:"harmonic", rot:6, cn:"利底亚增二", n:"Lydian #2",
@@ -238,7 +238,7 @@ const MODES = [
 
   {id:"penJ", src:"folk", rot:null, pentRot:2, cn:"五声 · 角调式", n:"Pentatonic — Jue",
    traits:["中国五声","角调式：以第三音为主"],
-   about:"以角为主音，五声里唯一带小三度与大六度的旋法。",
+   about:"以角为主音，五声里唯一同时带小三度与小六度的旋法。",
    pcs:[0,3,5,8,10], degNames:["角","徵","羽","宫","商"]},
 
   {id:"penZ", src:"folk", rot:null, pentRot:3, cn:"五声 · 徵调式", n:"Pentatonic — Zhi",
@@ -259,7 +259,7 @@ const MODES = [
 
   {id:"hira", src:"folk", rot:null, cn:"平调子音阶（日本）", n:"Hirajoshi",
    traits:["日本民谣","半音与纯四度并存"],
-   about:"平调子，日本民谣与筝曲常用的五声，含一个小二度与一个大三度。",
+   about:"平调子，日本民谣与筝曲常用的五声，含两个小二度与两个大三度。",
    pcs:[0,2,3,7,8]},
 
   {id:"iwato", src:"folk", rot:null, cn:"岩户音阶（日本）", n:"Iwato",
@@ -274,9 +274,9 @@ const MODES = [
    pcs:[0,2,3,6,7,8,11]},
 
   {id:"hungM", src:"folk", rot:null, cn:"匈牙利大调", n:"Hungarian Major",
-   traits:["升四降六的大调","东欧"],
-   about:"大调音阶升四级、降六级，与匈牙利小调成对出现的东欧色彩。",
-   pcs:[0,2,4,6,7,8,11]},
+   traits:["升二升四降七","吉普赛与东欧"],
+   about:"升二级、升四级、降七级的大调，与匈牙利小调相对的东欧色彩。",
+   pcs:[0,3,4,6,7,9,10]},
 
   {id:"byz", src:"folk", rot:null, cn:"拜占庭 · 双和声大调", n:"Byzantine",
    traits:["两个增二度","中东与东正教圣咏"],
@@ -327,18 +327,18 @@ const MODES = [
 
   {id:"mes5", src:"symm", rot:null, cn:"梅西安 5 号（六声）", n:"Messiaen 5",
    traits:["有限移位"],
-   about:"梅西安第五调式，六声，由三组「半音加三度」叠成。",
+   about:"梅西安第五调式，六声，由两组「半音、半音、大三度」对称叠成。",
    pcs:[0,1,2,6,7,8]},
 
-  {id:"mes6", src:"symm", rot:null, cn:"梅西安 6 号（九声）", n:"Messiaen 6",
+  {id:"mes6", src:"symm", rot:null, cn:"梅西安 6 号（八声）", n:"Messiaen 6",
    traits:["有限移位"],
-   about:"梅西安第六调式，九声，由「小二度加大二度」反复构成。",
-   pcs:[0,2,3,4,6,7,9,10,11]},
+   about:"梅西安第六调式，八声，由两组「全全半半」对称构成，移位六次后与自身重合。",
+   pcs:[0,2,4,5,6,8,10,11]},
 
   {id:"mes7", src:"symm", rot:null, cn:"梅西安 7 号（十声）", n:"Messiaen 7",
    traits:["有限移位"],
-   about:"梅西安第七调式，十声，移位一次后与自身重合。",
-   pcs:[0,1,2,3,5,6,7,8,9,10]},
+   about:"梅西安第七调式，十声，移位六次后与自身重合。",
+   pcs:[0,1,2,3,5,6,7,8,9,11]},
 
   {id:"chrom", src:"symm", rot:null, cn:"半音阶（十二声）", n:"Chromatic",
    traits:["没有调性中心","最小的音程单位"],
@@ -368,8 +368,8 @@ function originShort(m){ return (m.origin && m.origin.short) || m.src; }
 /* ── 派生：调式色彩（看第三级与第七级，只看音程关系）─────── */
 function scaleColor(m){
   const s = m.pcs, has = p => s.indexOf(p) >= 0;
-  // 五声没有三度音，按旋宫定性（宫、商、徵为大，角、羽为小），和调号色彩保持同一套口径
-  if(m.pentRot != null) return (m.pentRot === 2 || m.pentRot === 4) ? "minor" : "major";
+  // 纯五声/单偏音六声按旋宫定性（宫、商、徵为大，角、羽为小）；加双偏音成七声后按实际三度/七度定性
+  if(m.pentRot != null && s.length < 7) return (m.pentRot === 2 || m.pentRot === 4) ? "minor" : "major";
   const maj3 = has(4), min3 = has(3), b7 = has(10), p5 = has(7);
   if(maj3 && min3) return "mixed";       // 大三度小三度并存
   if(maj3) return p5 ? (b7 ? "dom" : "major") : "aug";   // 属色彩 / 大调色彩 / 没有纯五度的增三色彩
@@ -486,21 +486,17 @@ MODES.forEach(m => {
 
 /* 亮度 = 相对同主音大调的变化音数（升为 +，降为 −）。
    七声：第 i 个音与大调第 i 级的差，逐级相加 —— 和界面上标的 #4 / b7 同口径。
-   非七声：按最近的 Ionian 级数取偏差；正好卡在正中间的（b2/b3/b5/b6/b7）按降号算，
-   这样五声·宫 = 0、五声·角 = −3、Bebop 属 = −1，分别与自然大调、伊奥利亚、混合利底亚同分。 */
+   非七声：按五度圈方向判别非 Ionian 音级的明暗（♯4=6 在升号侧 +1，♭2/♭3/♭6/♭7=1/3/8/10 在降号侧 −1），
+   这样五声·宫 = 0、五声·角 = −3、Bebop 属 = −1、Bebop 属♯4 = 0（比混合利底亚更亮）。 */
+const FIFTHS_PC = [0, -5, 2, -3, 4, -1, 6, 1, -4, 3, -2, 5];
 function brightScore(m){
   const n = m.pcs.length;
   if(n === 7) return m.pcs.reduce((s, p, i) => s + (p - IONIAN[i]), 0);
   let s = 0;
   for(const p of m.pcs){
-    if(p === 0 || IONIAN.indexOf(p) >= 0) continue;
-    const up = IONIAN.find(v => v > p);
-    const dn = IONIAN.slice().reverse().find(v => v < p);
-    const dUp = up === undefined ? 99 : up - p;
-    const dDn = dn === undefined ? 99 : p - dn;
-    if(dUp === 1 && dDn === 1) s -= 1;       // 正中：按降
-    else if(dUp === 1) s += 1;               // 升
-    else if(dDn === 1) s -= 1;               // 降
+    const pc = ((p % 12) + 12) % 12;
+    if(pc === 0 || IONIAN.indexOf(pc) >= 0) continue;
+    s += FIFTHS_PC[pc] > 0 ? 1 : -1;
   }
   return s;
 }
@@ -519,32 +515,93 @@ function brightRankAll(modes){
 const PENTA_NAMES = ["宫","商","角","徵","羽"];
 const PENTA_IDS   = ["penG","penS","penJ","penZ","penY"];
 const PENTA_BASE  = [0,2,4,7,9];
-const PENTA_BIAN  = { 5:"清角", 6:"变徵", 10:"闰", 11:"变宫" };
+const PENTA_BIAN    = { 5:"清角", 6:"变徵", 10:"闰", 11:"变宫" };
+const PENTA_BIAN_EN = { 5:"QingJue", 6:"BianZhi", 10:"Run", 11:"BianGong" };
+
+// 中国七声三标准预设：雅乐 / 清乐 / 燕乐（偏音固定组合）
+const PENTA_PRESETS = [
+  {id:"yayue",   name:"雅乐七声", b4:6, b7:11, desc:"变徵+变宫（古朴明亮）"},
+  {id:"qingyue", name:"清乐七声", b4:5, b7:11, desc:"清角+变宫（自然大调感）"},
+  {id:"yanyue",  name:"燕乐七声", b4:5, b7:10, desc:"清角+闰（柔和属七感）"}
+];
+
+// 初学者 4 大分组映射与直觉听感标签（完整覆盖全部 60 条音阶，不改动既有 MODES 顺序与结构）
+const BEGINNER_GROUPS = [
+  {
+    id:"bright",
+    name:"明亮阳光",
+    en:"Bright & Open",
+    feel:"开朗、开阔、抒情明快",
+    feelTags:["明亮","开阔","晴朗","平和"],
+    desc:"大调、利底亚、混合利底亚与宫徵五声，听感明朗稳定，适合流行与影视开阔段落。",
+    featured:["ion","lyd","mix","penG","penZ"],
+    ids:["ion","lyd","mix","penG","penZ","mblues","hma","ld","bopM","bop7","bopd","lyd5","lyd2","lyda2","ion5","ionb2","napoM","hungM","mes5"]
+  },
+  {
+    id:"minor",
+    name:"温柔忧郁",
+    en:"Warm & Minor",
+    feel:"内省、民谣、爵士抒情",
+    feelTags:["忧郁","温暖","柔婉","质朴"],
+    desc:"自然小调、多利亚、旋律小调与羽/商/角五声，适合抒情流行、凯尔特民谣与蓝调。",
+    featured:["aeo","dor","mm","penY","blues"],
+    ids:["aeo","dor","mm","penY","penS","penJ","blues","bopm","mixb6","hira"]
+  },
+  {
+    id:"exotic",
+    name:"神秘异域",
+    en:"Exotic & Dramatic",
+    feel:"戏剧、灼热、民族张力",
+    feelTags:["悲怆","异域","华丽","古老"],
+    desc:"和声小调、弗里几亚、东欧吉普赛、中东与日本特色音阶，带有鲜明的半音与增二度色彩。",
+    featured:["hm","phr","phr3","in","hung"],
+    ids:["hm","phr","phr3","dor4","hung","byz","in","iwato","napoN","dor2","dor5","phr4","lydb3","mixb2"]
+  },
+  {
+    id:"tense",
+    name:"悬疑奇幻",
+    en:"Tense & Modern",
+    feel:"悬浮、诡谲、现代对称",
+    feelTags:["阴暗","漂浮","诡谲","迷离"],
+    desc:"洛克里亚、变化属音阶、全音阶、减音阶与梅西安对称调式，适合悬疑、科幻与现代和声。",
+    featured:["loc","sloc","wt0","dimWH","mes3"],
+    ids:["loc","loc2","loc6","sloc","uloc","locb7","wt0","wt1","aug1","aug2","dimWH","dimHW","mes3","mes4","mes6","mes7","chrom"]
+  }
+];
+
+function beginnerGroupOf(modeOrId){
+  const id = typeof modeOrId === "string" ? modeOrId : (modeOrId && modeOrId.id);
+  if(!id) return BEGINNER_GROUPS[0];
+  return BEGINNER_GROUPS.find(g => g.ids.indexOf(id) >= 0) || BEGINNER_GROUPS[0];
+}
 
 function pentaMode(base, opts){
   const o = opts || {};
   const rot = (((o.rot !== undefined ? o.rot : (base && base.pentRot) || 0) % 5) + 5) % 5;
   const tonic = PENTA_BASE[rot];
+  const b4 = (o.b4 === 5 || o.b4 === 6) ? o.b4 : 0;
+  const b7 = (o.b7 === 10 || o.b7 === 11) ? o.b7 : 0;
   const abs = PENTA_BASE.slice();
-  if(o.b4) abs.push(o.b4);
-  if(o.b7) abs.push(o.b7);
+  if(b4) abs.push(b4);
+  if(b7) abs.push(b7);
   const rows = abs.map(p => ({
     p,
     name: PENTA_NAMES[PENTA_BASE.indexOf(p)] || PENTA_BIAN[p] || "?",
     rel: ((p - tonic) % 12 + 12) % 12
   })).sort((a, b) => a.rel - b.rel);
-  const extra = [];
-  if(o.b4) extra.push(PENTA_BIAN[o.b4]);
-  if(o.b7) extra.push(PENTA_BIAN[o.b7]);
+  const extra = [], extraEn = [];
+  if(b4){ extra.push(PENTA_BIAN[b4]); extraEn.push(PENTA_BIAN_EN[b4]); }
+  if(b7){ extra.push(PENTA_BIAN[b7]); extraEn.push(PENTA_BIAN_EN[b7]); }
   const out = Object.assign({}, base, {
+    pentRot: rot,
     pcs: rows.map(r => r.rel),
     degNames: rows.map(r => r.name),
     cn: `五声 · ${PENTA_NAMES[rot]}调式` + (extra.length ? " · 加" + extra.join("") : ""),
-    // 两侧都加时两个偏音都要写出来（旧写法 .map(...)[0] 只取到第一个）
     n: `Pentatonic — ${["Gong","Shang","Jue","Zhi","Yu"][rot]}`
-      + (extra.length ? " + " + (o.b4 && o.b7 ? "BianZhi-BianGong" : (o.b4 ? "BianZhi" : "BianGong")) : "")
+      + (extraEn.length ? " + " + extraEn.join("-") : "")
   });
-  // 旋宫换了主音，色彩与自动标签要跟着重算
+  // 旋宫换了主音或加偏音，亮度、色彩与自动标签跟着重算
+  out.bright   = brightScore(out);
   out.colorKey = COLOR_KEY[scaleColor(out)];
   out.colorCn  = COLOR_CN[scaleColor(out)];
   out.tags = (out.traits || []).concat(autoTraits(out)).filter((t, i, a) => a.indexOf(t) === i);

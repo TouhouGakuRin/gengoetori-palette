@@ -3,14 +3,15 @@
  * https://github.com/TouhouGakurin/gengoetori-palette
  */
 /* 音频引擎
-   分两层：
+   分三层：
      1) plan* —— 纯函数，只算「第几毫秒弹哪个音」的清单（可测）
-     2) tone / playEvents —— 薄壳，真的碰 WebAudio
+     2) tone / playEvents / liveNoteOn / liveNoteOff —— WebAudio 合成、立体声卷积混响与实时复音引擎
+     3) playMetronomeClick / createLookaheadPlayer —— 25ms Lookahead 节拍调度器与多拍号节拍器
    A4 与八度都是显式参数，不在纯函数里读全局。 */
 
 const A4_DEFAULT = 440;
 
-// 音高 → 频率：十二平均律，f = A4 × 2^((m − 69) / 12)
+// 音高 -> 频率：十二平均律，f = A4 * 2^((m - 69) / 12)
 function freqOf(midi, a4){
   const ref = (a4 === undefined || a4 === null)
     ? (typeof state !== "undefined" && state.a4 ? state.a4 : A4_DEFAULT)
@@ -47,26 +48,31 @@ function planScale(mode, tonic, o){
   const ev = [];
   let when = o.when || 0, prev = -1;
   for(let i = 0; i < pcs.length; i++){
-    let midi = base + ((tonic.pc + pcs[i]) % 12);
+    let midi = base + (((tonic.pc + pcs[i]) % 12) + 12) % 12;
     while(midi <= prev) midi += 12;
     prev = midi;
     ev.push({ midi, at: when, dur: o.dur || 0.34, vel: o.vel || 0.95 });
     when += o.gap || 0.23;
   }
-  let top = base + ((tonic.pc + 12) % 12);
+  // 末音以首音 pcs[0] 升八度为准（修复 wt1 移高半音全音阶及 Morph 移调根音差半音的问题）
+  const firstPc = pcs.length ? pcs[0] : 0;
+  let top = base + (((tonic.pc + firstPc) % 12) + 12) % 12;
   while(top <= prev) top += 12;
   ev.push({ midi: top, at: when, dur: o.topDur || 0.62, vel: 1 });
   return ev;
 }
 
-// 一个和弦：rootAbs / tonesAbs 都是绝对音高类（0 = C），和弦音抬到根音之上
+// 一个和弦：rootAbs / tonesAbs 都是绝对音高类（0 = C），和弦音从根音起严格递增（兼容 9/11/13 延伸音跨八度）
 function planChord(rootAbs, tonesAbs, o){
   o = o || {};
   const base = (o.base === undefined ? 48 : o.base) + (o.oct || 0) * 12;
-  const root = base + rootAbs;
-  const ms = tonesAbs.map(t => {
-    let m = base + t;
-    while(m < root) m += 12;
+  const root = base + (((rootAbs % 12) + 12) % 12);
+  let prev = -Infinity;
+  const ms = tonesAbs.map((t, i) => {
+    let m = base + (((t % 12) + 12) % 12);
+    if(i === 0){ while(m < root) m += 12; }
+    else { while(m <= prev) m += 12; }
+    prev = m;
     return m;
   });
   const gap = o.gap === undefined ? 0.075 : o.gap;
@@ -82,8 +88,7 @@ function planChord(rootAbs, tonesAbs, o){
 // 调式的第 idx 级：voiced=true 时按当前排列/转位（chordVoicing）发声，否则按密集叠三度
 function planDegree(mode, idx, tonic, o){
   o = o || {};
-  /* H2 的原始崩溃点：调用方可能送来切调式前留下的级数，mode.pcs[idx] 会拿到 undefined，
-     root 变 NaN 后整串 midi 都是 NaN。入口统一收敛（与 chordDegrees 同一口径）。 */
+  /* 入口统一收敛（与 chordDegrees 同一口径），避免越界级数产生 NaN。 */
   idx = clampDeg(idx, mode);
   if(o.voiced){
     const v = chordVoicing(mode, idx, { inv: o.inv, spread: o.spread, voicing: o.voicing, size: o.size });
@@ -102,9 +107,17 @@ function planDegree(mode, idx, tonic, o){
   return planChord(rootAbs, tones, o);
 }
 
-/* ---------- 薄壳 ---------- */
+/* ---------- 音频上下文、混响总线与音色表 ---------- */
 
-let AUDIO_CTX = null, AUDIO_MASTER = null;
+let AUDIO_CTX = null, AUDIO_MASTER = null, AUDIO_COMP = null;
+let AUDIO_CONVOLVER = null, AUDIO_DRY = null, AUDIO_WET = null;
+let AUDIO_NOISE_BUF = null;
+let REVERB_MIX = 0.22;
+const REVERB_MAX = 0.6;
+const MAX_VOICES = 32;
+const STOP_MIN_FADE = 0.015;
+let PLAY_GEN = 0;
+
 // 当前用哪套律制发声：et（十二平均律，默认）/ just（纯律，以 TUNING_ROOT 为主音）
 let AUDIO_TUNING = "et", TUNING_ROOT = 0;
 // 当前音色（见 TIMBRES），由设置面板改
@@ -115,36 +128,185 @@ function setTuning(kind, tonicPc){
   if(tonicPc !== undefined && tonicPc !== null) TUNING_ROOT = ((tonicPc % 12) + 12) % 12;
 }
 
-/* 音色表：每种音色 = 一组正弦/三角分音 + 一条包络。
-   oscs 里每项是 [频率倍数, 相对幅度, 波形]；hold 是衰减后剩下的比例（0 = 完全敲击声）。 */
+/* 音色表：每种音色 = 一组泛音 + ADSR 包络 + 力度亮度映射与击弦瞬态参数。
+   保留全部 5 种既有音色 ID（tri / piano / ep / organ / sine）向后兼容，
+   新增 grand（音乐会三角钢琴）、harpsi（羽管键琴）、pad（温暖合成垫）。 */
 const TIMBRES = {
-  tri: { cn: "三角波", en: "Triangle", hint: "原来的声音：三角波 + 一点二次泛音，最中性",
+  grand: {
+    cn: "音乐会三角钢琴", en: "Concert Grand",
+    hint: "速度映射低通亮度 + 击弦瞬态噪声 + 非谐性温暖泛音",
+    oscs: [
+      [1, 1.0, "triangle"],
+      [1.0005, 0.32, "sine"],
+      [2.0008, 0.46, "sine"],
+      [3.0025, 0.22, "sine"],
+      [4.0055, 0.12, "sine"],
+      [5.010, 0.06, "sine"],
+      [6.017, 0.032, "sine"],
+      [7.026, 0.016, "sine"],
+    ],
+    attack: 0.003, decay: 0.72, hold: 0.18, cutoff: 4400, gain: 0.145, release: 0.14,
+    keyScale: true, percussive: true, velBright: 0.9, filterDecay: 0.85, transient: 0.065,
+  },
+
+  tri: {
+    cn: "三角波", en: "Triangle",
+    hint: "原来的声音：三角波 + 一点二次泛音，最中性",
     oscs: [[1, 1, "triangle"], [2.003, 0.28, "sine"]],
-    attack: 0.012, decay: 0.22, hold: 0.40, cutoff: 2800, gain: 0.16, release: 0.06 },
+    attack: 0.012, decay: 0.22, hold: 0.40, cutoff: 2800, gain: 0.16, release: 0.06,
+  },
 
-  piano: { cn: "钢琴", en: "Piano", hint: "敲击感：分音多、起音快、高音衰减更短",
-    oscs: [[1, 1, "triangle"], [2, 0.42, "sine"], [3, 0.20, "sine"], [4, 0.11, "sine"],
-      [5, 0.055, "sine"], [6, 0.028, "sine"]],
+  piano: {
+    cn: "钢琴", en: "Piano",
+    hint: "敲击感：分音多、起音快、高音衰减更短",
+    oscs: [
+      [1, 1, "triangle"], [2, 0.42, "sine"], [3, 0.20, "sine"],
+      [4, 0.11, "sine"], [5, 0.055, "sine"], [6, 0.028, "sine"],
+    ],
     attack: 0.004, decay: 0.55, hold: 0.22, cutoff: 5200, gain: 0.15, release: 0.10,
-    keyScale: true },
+    keyScale: true, percussive: true, velBright: 0.55, filterDecay: 0.65,
+  },
 
-  ep: { cn: "电钢琴", en: "E-Piano", hint: "软起音、长衰减，带一点四倍频的「铃」",
-    oscs: [[1, 1, "sine"], [2, 0.20, "sine"], [4, 0.13, "sine"]],
-    attack: 0.006, decay: 0.85, hold: 0.30, cutoff: 4200, gain: 0.17, release: 0.12,
-    keyScale: true },
+  ep: {
+    cn: "Rhodes 电钢", en: "Rhodes E-Piano",
+    hint: "软起音、温暖基频配金属簧片泛音铃声",
+    oscs: [
+      [1, 1.0, "sine"], [2, 0.24, "sine"], [3.001, 0.08, "sine"],
+      [4.002, 0.14, "sine"], [7.01, 0.035, "sine"],
+    ],
+    attack: 0.006, decay: 0.90, hold: 0.28, cutoff: 4200, gain: 0.165, release: 0.14,
+    keyScale: true, percussive: true, velBright: 0.45, filterDecay: 0.75,
+  },
 
-  organ: { cn: "管风琴", en: "Organ", hint: "纯分音叠加、没有起音噪，适合听和声",
+  harpsi: {
+    cn: "羽管键琴", en: "Harpsichord",
+    hint: "拨弦清脆明亮、起音极快、泛音丰富且短促收尾",
+    oscs: [
+      [1, 0.85, "sawtooth"], [2.001, 0.48, "triangle"],
+      [3.003, 0.26, "sine"], [4.006, 0.15, "sine"], [6.012, 0.08, "sine"],
+    ],
+    attack: 0.002, decay: 0.36, hold: 0.08, cutoff: 6800, gain: 0.125, release: 0.06,
+    keyScale: true, percussive: true, velBright: 0.35, filterDecay: 0.40, transient: 0.04,
+  },
+
+  organ: {
+    cn: "管风琴", en: "Organ",
+    hint: "纯分音叠加、没有起音噪，适合听和声",
     oscs: [[1, 1, "sine"], [2, 0.50, "sine"], [3, 0.24, "sine"], [4, 0.11, "sine"]],
-    attack: 0.030, decay: 0.020, hold: 0.88, cutoff: 6000, gain: 0.13, release: 0.12 },
+    attack: 0.030, decay: 0.020, hold: 0.88, cutoff: 6000, gain: 0.13, release: 0.12,
+  },
 
-  sine: { cn: "正弦", en: "Sine", hint: "只有一个正弦，最干净，练耳对音准最准",
+  pad: {
+    cn: "温暖合成垫", en: "Warm Pad",
+    hint: "微失谐合唱叠音、缓慢起音与绵长尾韵",
+    oscs: [
+      [1, 0.85, "triangle"], [1.0035, 0.55, "sine"], [0.9965, 0.55, "sine"],
+      [2.002, 0.28, "sine"], [3.0, 0.10, "sine"],
+    ],
+    attack: 0.16, decay: 0.45, hold: 0.80, cutoff: 2400, gain: 0.13, release: 0.38,
+  },
+
+  sine: {
+    cn: "正弦", en: "Sine",
+    hint: "只有一个正弦，最干净，练耳对音准最准",
     oscs: [[1, 1, "sine"]],
-    attack: 0.010, decay: 0.015, hold: 0.90, cutoff: 9000, gain: 0.17, release: 0.08 },
+    attack: 0.010, decay: 0.015, hold: 0.90, cutoff: 9000, gain: 0.17, release: 0.08,
+  },
 };
 
 function timbreOf(kind){ return TIMBRES[kind] || TIMBRES.tri; }
 function setTimbre(kind){ AUDIO_TIMBRE = TIMBRES[kind] ? kind : "tri"; }
+function getTimbre(){ return AUDIO_TIMBRE; }
 function timbreName(kind){ return timbreOf(kind).cn; }
+
+// 零外部文件程序生成立体声房间脉冲响应（含早期反射与温暖高频阻尼衰减）
+function createRoomImpulse(ctx, duration, decay){
+  const sr = ctx.sampleRate || 48000;
+  const dur = Math.max(0.2, duration || 1.75);
+  const dec = Math.max(0.5, decay || 2.8);
+  const len = Math.max(64, Math.floor(sr * dur));
+  const buf = ctx.createBuffer(2, len, sr);
+  const preDelay = Math.floor(sr * 0.012);
+  const earlyTaps = [
+    [Math.floor(sr * 0.018), 0.24, 0.18],
+    [Math.floor(sr * 0.031), 0.16, 0.22],
+    [Math.floor(sr * 0.047), 0.13, 0.11],
+    [Math.floor(sr * 0.068), 0.09, 0.12],
+  ];
+  for(let ch = 0; ch < 2; ch++){
+    const data = buf.getChannelData(ch);
+    let seed = (ch === 0 ? 1357913 : 2468027) >>> 0;
+    let lp = 0;
+    for(let i = preDelay; i < len; i++){
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const white = (seed / 2147483648) - 1;
+      lp = lp * 0.62 + white * 0.38;
+      const tNorm = (i - preDelay) / Math.max(1, len - preDelay);
+      const env = Math.pow(1 - tNorm, dec);
+      data[i] = lp * env * 0.34;
+    }
+    for(const [idx, gainL, gainR] of earlyTaps){
+      if(idx < len) data[idx] += (ch === 0 ? gainL : gainR);
+    }
+  }
+  return buf;
+}
+
+function applyReverbGains(){
+  if(!AUDIO_DRY || !AUDIO_WET) return;
+  const dryVal = Math.max(0.4, 1 - REVERB_MIX * 0.35);
+  const wetVal = REVERB_MIX;
+  const now = AUDIO_CTX ? AUDIO_CTX.currentTime : 0;
+  try{
+    if(typeof AUDIO_DRY.gain.setTargetAtTime === "function"){
+      AUDIO_DRY.gain.setTargetAtTime(dryVal, now, 0.015);
+      AUDIO_WET.gain.setTargetAtTime(wetVal, now, 0.015);
+    } else if(typeof AUDIO_DRY.gain.setValueAtTime === "function"){
+      AUDIO_DRY.gain.setValueAtTime(dryVal, now);
+      AUDIO_WET.gain.setValueAtTime(wetVal, now);
+    }
+    AUDIO_DRY.gain.value = dryVal;
+    AUDIO_WET.gain.value = wetVal;
+  }catch(_){
+    AUDIO_DRY.gain.value = dryVal;
+    AUDIO_WET.gain.value = wetVal;
+  }
+}
+
+function setReverbMix(mix){
+  const n = Number(mix);
+  if(isFinite(n)){
+    REVERB_MIX = Math.max(0, Math.min(REVERB_MAX, n));
+    applyReverbGains();
+  }
+  return REVERB_MIX;
+}
+
+function getReverbMix(){
+  return REVERB_MIX;
+}
+
+function getTransientNoiseBuffer(ctx){
+  if(AUDIO_NOISE_BUF) return AUDIO_NOISE_BUF;
+  if(!ctx || typeof ctx.createBuffer !== "function") return null;
+  try{
+    const sr = ctx.sampleRate || 48000;
+    const len = Math.max(64, Math.floor(sr * 0.028));
+    const buf = ctx.createBuffer(1, len, sr);
+    const data = buf.getChannelData(0);
+    let seed = 987654321 >>> 0;
+    for(let i = 0; i < len; i++){
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const white = (seed / 2147483648) - 1;
+      const env = Math.pow(1 - i / len, 2.2);
+      data[i] = white * env;
+    }
+    AUDIO_NOISE_BUF = buf;
+    return buf;
+  }catch(_){
+    return null;
+  }
+}
 
 /* tonicPc 只给「这次播放」用：听辨测验的主音是随机的，不能借用应用当前主音当纯律参照。
    不传时仍用全局 TUNING_ROOT（音阶页 / 和弦卡 / A-B 等所有既有入口）。 */
@@ -154,103 +316,1140 @@ function freqFor(midi, a4, tonicPc){
   return AUDIO_TUNING === "just" ? justFreq(midi, root, a4) : freqOf(midi, a4);
 }
 
-function audio(){
-  if(!AUDIO_CTX){
-    const AC = window.AudioContext || window.webkitAudioContext;
-    AUDIO_CTX = new AC();
-    AUDIO_MASTER = AUDIO_CTX.createGain();
-    AUDIO_MASTER.gain.value = 0.85;
-    AUDIO_MASTER.connect(AUDIO_CTX.destination);
+function audio(deferResume){
+  if(AUDIO_CTX && AUDIO_CTX.state === "closed"){
+    AUDIO_CTX = null;
+    AUDIO_MASTER = null;
+    AUDIO_COMP = null;
+    AUDIO_CONVOLVER = null;
+    AUDIO_DRY = null;
+    AUDIO_WET = null;
+    AUDIO_NOISE_BUF = null;
+    VOICES = [];
+    LIVE_ACTIVE.clear();
+    LIVE_RELEASING = [];
+    SUSTAIN_DOWN = false;
+    DRONE = null;
   }
-  if(AUDIO_CTX.state === "suspended") AUDIO_CTX.resume();
+  if(!AUDIO_CTX){
+    const AC = (typeof window !== "undefined") && (window.AudioContext || window.webkitAudioContext);
+    if(!AC) return null;
+    try{
+      AUDIO_CTX = new AC();
+      AUDIO_MASTER = AUDIO_CTX.createGain();
+      AUDIO_MASTER.gain.value = 0.85;
+      let masterOut = AUDIO_CTX.destination;
+      if(typeof AUDIO_CTX.createDynamicsCompressor === "function"){
+        AUDIO_COMP = AUDIO_CTX.createDynamicsCompressor();
+        AUDIO_COMP.threshold.value = -6;
+        AUDIO_COMP.knee.value = 12;
+        AUDIO_COMP.ratio.value = 4;
+        AUDIO_COMP.attack.value = 0.003;
+        AUDIO_COMP.release.value = 0.15;
+        AUDIO_COMP.connect(AUDIO_CTX.destination);
+        masterOut = AUDIO_COMP;
+      } else {
+        AUDIO_COMP = null;
+      }
+      // 立体声卷积房间混响：湿干并行总线；无 ConvolverNode 环境优雅直连
+      AUDIO_CONVOLVER = null;
+      AUDIO_DRY = null;
+      AUDIO_WET = null;
+      if(typeof AUDIO_CTX.createConvolver === "function" && typeof AUDIO_CTX.createBuffer === "function"){
+        try{
+          const conv = AUDIO_CTX.createConvolver();
+          conv.buffer = createRoomImpulse(AUDIO_CTX, 1.75, 2.8);
+          const dry = AUDIO_CTX.createGain();
+          const wet = AUDIO_CTX.createGain();
+          AUDIO_MASTER.connect(dry);
+          dry.connect(masterOut);
+          AUDIO_MASTER.connect(conv);
+          conv.connect(wet);
+          wet.connect(masterOut);
+          AUDIO_CONVOLVER = conv;
+          AUDIO_DRY = dry;
+          AUDIO_WET = wet;
+          applyReverbGains();
+        }catch(_){
+          AUDIO_CONVOLVER = null;
+          AUDIO_DRY = null;
+          AUDIO_WET = null;
+          AUDIO_MASTER.connect(masterOut);
+        }
+      } else {
+        AUDIO_MASTER.connect(masterOut);
+      }
+    }catch(e){
+      AUDIO_CTX = null;
+      AUDIO_MASTER = null;
+      AUDIO_COMP = null;
+      AUDIO_CONVOLVER = null;
+      AUDIO_DRY = null;
+      AUDIO_WET = null;
+      AUDIO_NOISE_BUF = null;
+      return null;
+    }
+  }
+  if(!deferResume && (AUDIO_CTX.state === "suspended" || AUDIO_CTX.state === "interrupted")){
+    try{
+      const p = AUDIO_CTX.resume();
+      if(p && typeof p.catch === "function") p.catch(() => {});
+    }catch(_){}
+  }
   return AUDIO_CTX;
 }
 
+/* ---------- WebMIDI 输出联动钩子 ---------- */
+
+function midiOutputActive(){
+  return typeof WebMidiBridge !== "undefined"
+    && WebMidiBridge !== null
+    && typeof WebMidiBridge.getState === "function"
+    && !!WebMidiBridge.getState().outputId;
+}
+
+function forwardMidiNoteOn(midi, normVel, ch, timestamp){
+  if(!midiOutputActive()) return;
+  const velByte = Math.max(1, Math.min(127, Math.round(Math.max(0, Math.min(1, normVel)) * 127)));
+  try{ WebMidiBridge.sendNoteOn(midi, velByte, ch || 0, timestamp); }catch(_){}
+}
+
+function forwardMidiNoteOff(midi, ch, timestamp){
+  if(!midiOutputActive()) return;
+  try{ WebMidiBridge.sendNoteOff(midi, ch || 0, timestamp); }catch(_){}
+}
+
 /* ---------- 复音总线：新声音一响，上一批立刻让路 ----------
-   以前每次播放都是「排进时间线就不管了」，连点几下会叠成一团。
-   现在所有发声都登记到 VOICES，任何一次「新的播放」先把它整批淡掉。 */
+   所有发声都登记到 VOICES / LIVE_ACTIVE / LIVE_RELEASING，上限 32 声；
+   结束或被抢断后统一 disconnect 防节点泄漏。 */
 
 let VOICES = [];
+const LIVE_ACTIVE = new Map();
+let LIVE_RELEASING = [];
+let SUSTAIN_DOWN = false;
+let PITCH_BEND_SEMITONES = 0;
+
+function disconnectVoiceNodes(v){
+  if(v.oscs) v.oscs.forEach(o => { try{ o.disconnect(); }catch(_){} });
+  if(v.ogs) v.ogs.forEach(og => { try{ og.disconnect(); }catch(_){} });
+  if(v.extraNodes) v.extraNodes.forEach(n => { try{ n.disconnect(); }catch(_){} });
+  try{ if(v.filt) v.filt.disconnect(); }catch(_){}
+  try{ if(v.g) v.g.disconnect(); }catch(_){}
+}
+
+function cleanupVoice(v){
+  if(!v || v.cleaned) return;
+  v.cleaned = true;
+  disconnectVoiceNodes(v);
+  const idx = VOICES.indexOf(v);
+  if(idx >= 0) VOICES.splice(idx, 1);
+}
+
+function cleanupLiveVoice(v){
+  if(!v || v.cleaned) return;
+  v.cleaned = true;
+  disconnectVoiceNodes(v);
+  if(LIVE_ACTIVE.get(v.midi) === v) LIVE_ACTIVE.delete(v.midi);
+  const ri = LIVE_RELEASING.indexOf(v);
+  if(ri >= 0) LIVE_RELEASING.splice(ri, 1);
+}
+
+function holdGainAt(param, now, fallback){
+  if(typeof param.cancelAndHoldAtTime === "function"){
+    // 支持 cancelAndHoldAtTime 时由音频引擎按真实采样点锁存，禁止回写可能滞后的 param.value
+    param.cancelAndHoldAtTime(now);
+  } else {
+    const cur = param.value;
+    param.cancelScheduledValues(now);
+    param.setValueAtTime(Math.max(0.0002, isFinite(cur) ? cur : (fallback || 0.0002)), now);
+  }
+}
+
+function stopOneVoice(v, now, f){
+  if(!v || v.cleaned) return;
+  try{
+    if(v.start > now){
+      // 尚未起音的未来音符：零增益瞬停并立即断开，避免 gain=1 窗口爆音
+      v.g.gain.cancelScheduledValues(now);
+      v.g.gain.setValueAtTime(0.0001, now);
+      v.oscs.forEach(o => { try{ o.stop(now); }catch(_){} });
+      if(v.extraSources) v.extraSources.forEach(s => { try{ s.stop(now); }catch(_){} });
+      cleanupVoice(v);
+      return;
+    }
+    holdGainAt(v.g.gain, now, 0.0002);
+    v.g.gain.exponentialRampToValueAtTime(0.0001, now + f);
+    v.oscs.forEach(o => { try{ o.stop(now + f + 0.015); }catch(_){} });
+    if(v.extraSources) v.extraSources.forEach(s => { try{ s.stop(now + f + 0.015); }catch(_){} });
+  }catch(_){
+    cleanupVoice(v);
+  }
+}
+
+function fadeOutLiveVoice(v, now, fadeSec){
+  if(!v || v.cleaned) return;
+  const f = Math.max(STOP_MIN_FADE, isFinite(+fadeSec) ? +fadeSec : 0.08);
+  v.releasing = true;
+  v.held = false;
+  v.sustained = false;
+  v.releaseEnd = now + f + 0.02;
+  if(LIVE_ACTIVE.get(v.midi) === v) LIVE_ACTIVE.delete(v.midi);
+  if(LIVE_RELEASING.indexOf(v) < 0) LIVE_RELEASING.push(v);
+  try{
+    holdGainAt(v.g.gain, now, 0.0002);
+    v.g.gain.exponentialRampToValueAtTime(0.0001, now + f);
+    v.oscs.forEach(o => { try{ o.stop(now + f + 0.02); }catch(_){} });
+    if(v.extraSources) v.extraSources.forEach(s => { try{ s.stop(now + f + 0.02); }catch(_){} });
+  }catch(_){
+    cleanupLiveVoice(v);
+  }
+}
 
 function pruneVoices(){
   if(!AUDIO_CTX) return;
   const now = AUDIO_CTX.currentTime;
-  VOICES = VOICES.filter(v => v.end > now);
+  const expired = [];
+  for(const v of VOICES){
+    if(v.cleaned || v.end <= now) expired.push(v);
+  }
+  for(const v of expired) cleanupVoice(v);
+  const expiredLive = [];
+  for(const v of LIVE_RELEASING){
+    if(v.cleaned || (v.releaseEnd && v.releaseEnd <= now)) expiredLive.push(v);
+  }
+  for(const v of expiredLive) cleanupLiveVoice(v);
 }
 
-// 停掉当前所有在响的音（fade 秒内淡出，避免「咔」的爆音）
+// 停掉当前所有在响的排程音（fade 秒内淡出，最低 15ms 防爆音；同时取消待恢复的异步排程）
 function stopVoices(fade){
+  PLAY_GEN++;
+  if(typeof clearMarks === "function") clearMarks();
   if(!AUDIO_CTX) return;
   if(!VOICES.length) return;
   const now = AUDIO_CTX.currentTime;
-  const f = fade === undefined ? 0.04 : fade;
-  for(const v of VOICES){
-    try{
-      v.g.gain.cancelScheduledValues(now);
-      v.g.gain.setValueAtTime(Math.max(0.0002, v.g.gain.value), now);
-      v.g.gain.exponentialRampToValueAtTime(0.0001, now + f);
-      v.oscs.forEach(o => { try{ o.stop(now + f + 0.02); }catch(e){ /* 已停过 */ } });
-    }catch(e){ /* 这个节点已经没了，跳过 */ }
-  }
+  const raw = fade === undefined ? 0.04 : +fade;
+  const f = Math.max(STOP_MIN_FADE, isFinite(raw) ? raw : 0.04);
+  const list = VOICES.slice();
   VOICES = [];
+  for(const v of list) stopOneVoice(v, now, f);
 }
 
-/* 单个音：按当前音色叠分音 → 低通 → 包络。
-   keyScale 的音色（钢琴、电钢）在高音区收得快一点，听上去才像真的琴。 */
-function toneAt(midi, when, dur, vel, a4, tonicPc){
-  const ctx = audio();
-  vel = vel === undefined ? 1 : vel;
-  const T = timbreOf(AUDIO_TIMBRE);
-  const t = ctx.currentTime + (when || 0);
-  const f = freqFor(midi, a4, tonicPc);
-
+// 计算音色低通截止频率（带力度亮度映射与可选滤波器衰减扫频）
+function setupVoiceFilter(ctx, T, f, safeVel, t, k){
   const filt = ctx.createBiquadFilter();
   filt.type = "lowpass";
-  filt.frequency.value = Math.min(12000, T.cutoff + f * 0.8);
+  const baseCut = T.cutoff + f * 0.8;
+  const velFactor = T.velBright
+    ? (0.38 + 0.62 * Math.pow(Math.min(1, safeVel), 0.85)) * (1 + T.velBright * Math.max(0, safeVel - 0.5))
+    : 1;
+  const startCut = Math.min(14000, Math.max(320, baseCut * velFactor));
+  filt.frequency.value = startCut;
+  if(T.filterDecay && typeof filt.frequency.setValueAtTime === "function" && typeof filt.frequency.exponentialRampToValueAtTime === "function"){
+    const endCut = Math.max(360, startCut * 0.52);
+    filt.frequency.setValueAtTime(startCut, t);
+    filt.frequency.exponentialRampToValueAtTime(endCut, t + Math.max(0.08, T.filterDecay * k));
+  }
+  return filt;
+}
+
+// 可选击弦/拨弦瞬态噪声（grand / harpsi）；无 BufferSource 环境优雅跳过
+function attachHammerTransient(ctx, T, f, t, safeVel, pScale, destNode){
+  if(!T.transient || typeof ctx.createBufferSource !== "function") return null;
+  const buf = getTransientNoiseBuffer(ctx);
+  if(!buf) return null;
+  try{
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const bp = ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.value = Math.min(5000, f * 3.2 + 900);
+    if(bp.Q) bp.Q.value = 1.2;
+    const tg = ctx.createGain();
+    const peak = Math.max(0.0002, T.transient * safeVel * pScale);
+    const now = ctx.currentTime;
+    tg.gain.value = 0.0001;
+    tg.gain.setValueAtTime(0.0001, now);
+    if(t > now) tg.gain.setValueAtTime(0.0001, t);
+    tg.gain.linearRampToValueAtTime(peak, t + 0.002);
+    tg.gain.exponentialRampToValueAtTime(0.0001, t + 0.024);
+    src.connect(bp);
+    bp.connect(tg);
+    tg.connect(destNode);
+    src.start(t);
+    src.stop(t + 0.028);
+    return { sources: [src], nodes: [src, bp, tg] };
+  }catch(_){
+    return null;
+  }
+}
+
+function applyBendToOsc(o, semitones, now){
+  const cents = semitones * 100;
+  if(o.detune && typeof o.detune.setValueAtTime === "function"){
+    o.detune.setValueAtTime(cents, now);
+    o.detune.value = cents;
+  } else if(o.detune && ("value" in o.detune)){
+    o.detune.value = cents;
+  } else if(o._baseFreq){
+    const nextFreq = o._baseFreq * Math.pow(2, semitones / 12);
+    if(typeof o.frequency.setValueAtTime === "function") o.frequency.setValueAtTime(nextFreq, now);
+    o.frequency.value = nextFreq;
+  }
+}
+
+/* 单个排程音：按当前音色叠分音 -> 力度低通 -> 完整 ADSR 包络（含延音段与 release）。
+   keyScale 的音色（三角钢、钢琴、电钢、羽管键琴）在高音区收得快一点，听上去才像真的琴。 */
+function toneAt(midi, when, dur, vel, a4, tonicPc, t0, polyScale){
+  const ctx = audio();
+  if(!ctx || !AUDIO_MASTER) return null;
+  const safeVel = (vel === undefined || vel === null || !isFinite(+vel)) ? 1 : Math.max(0, +vel);
+  const safeDur = (dur === undefined || dur === null || !isFinite(+dur)) ? 0.4 : +dur;
+  const T = timbreOf(AUDIO_TIMBRE);
+  const now = ctx.currentTime;
+  const delay = Math.max(0, isFinite(+when) ? +when : 0);
+  const t = (t0 !== undefined && isFinite(t0))
+    ? (t0 + delay)
+    : Math.max(now + 0.01, now + delay);
+  const f = freqFor(midi, a4, tonicPc);
+  const nyquist = ctx.sampleRate ? ctx.sampleRate * 0.48 : 20000;
+  const k = T.keyScale ? Math.max(0.35, Math.min(1.6, 440 / f)) : 1;
+
+  const filt = setupVoiceFilter(ctx, T, f, safeVel, t, k);
   const g = ctx.createGain();
+  // 建节点即锁死 intrinsic value 与 now 锚点为 0.0001：绝不留默认 1.0，防抢断爆音
+  g.gain.value = 0.0001;
+  g.gain.setValueAtTime(0.0001, now);
   filt.connect(g); g.connect(AUDIO_MASTER);
 
-  const oscs = T.oscs.map(([mult, amp, type]) => {
+  const oscs = [], ogs = [];
+  for(const [mult, amp, type] of T.oscs){
+    const fr = f * mult;
+    if(oscs.length > 0 && fr >= nyquist) continue;
     const o = ctx.createOscillator(), og = ctx.createGain();
     o.type = type;
-    o.frequency.value = f * mult;
+    o._baseFreq = Math.min(nyquist, fr);
+    o.frequency.value = o._baseFreq;
     og.gain.value = amp;
     o.connect(og); og.connect(filt);
-    return o;
-  });
+    oscs.push(o); ogs.push(og);
+  }
 
-  // 高音按频率缩短衰减（琴弦越短衰减越快）
-  const k = T.keyScale ? Math.max(0.35, Math.min(1.6, 440 / f)) : 1;
-  const peak = T.gain * vel;
-  const len = Math.max(0.14, dur);
+  const pScale = (polyScale !== undefined && isFinite(polyScale) && polyScale > 0) ? polyScale : 1;
+  const peak = Math.max(0.0002, T.gain * safeVel * pScale);
+  const len = Math.max(0.14, safeDur);
   const end = t + len;
+  const att = Math.min(T.attack, len * 0.2);
+  const attEnd = t + att;
+  const rel = Math.min(T.release || 0.06, len * 0.35);
+  const sustainEnd = Math.max(attEnd + 0.005, end - rel);
   const dec = Math.min(T.decay * k, len * 0.55);
+  const decayEnd = Math.min(attEnd + dec, sustainEnd);
+  const holdVal = Math.max(0.0002, peak * T.hold);
 
-  g.gain.setValueAtTime(0.0001, t);
-  g.gain.linearRampToValueAtTime(peak, t + Math.min(T.attack, len * 0.2));
-  const decayEnd = t + Math.min(T.attack, len * 0.2) + dec;
-  // 衰减终点不越过音符结尾，免得「先压到 hold 再被 release 拉长」
-  g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak * T.hold), Math.min(decayEnd, end - 0.01));
+  if(t > now) g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(peak, attEnd);
+  if(decayEnd > attEnd){
+    g.gain.exponentialRampToValueAtTime(holdVal, decayEnd);
+  } else {
+    g.gain.setValueAtTime(holdVal, decayEnd);
+  }
+  if(sustainEnd > decayEnd){
+    g.gain.setValueAtTime(holdVal, sustainEnd);
+  }
   g.gain.exponentialRampToValueAtTime(0.0001, end);
 
-  oscs.forEach(o => { o.start(t); o.stop(end + 0.04); });
+  const transient = attachHammerTransient(ctx, T, f, t, safeVel, pScale, AUDIO_MASTER);
+
   pruneVoices();
-  VOICES.push({ midi: midi, g: g, oscs: oscs, filt: filt, end: end + 0.08 });
+  // 硬复音上限（32 声）：仅统计在目标时刻 t 同时发声的声部，
+  // 绝不把长进行队列（如 48 音半音阶 / 56 音进行台）里不同时段的未来音符提前窃取静音
+  const overlap = VOICES.filter(v => !v.cleaned && v.start <= t + 0.001 && v.end > t);
+  const liveCount = LIVE_ACTIVE.size + LIVE_RELEASING.length;
+  while(overlap.length + liveCount >= MAX_VOICES && overlap.length > 0){
+    let victimIdx = 0;
+    for(let i = 1; i < overlap.length; i++){
+      if(overlap[i].end < overlap[victimIdx].end) victimIdx = i;
+    }
+    const victim = overlap.splice(victimIdx, 1)[0];
+    const vi = VOICES.indexOf(victim);
+    if(vi >= 0) VOICES.splice(vi, 1);
+    stopOneVoice(victim, now, STOP_MIN_FADE);
+  }
+
+  const voice = {
+    midi: midi,
+    g: g,
+    oscs: oscs,
+    ogs: ogs,
+    filt: filt,
+    extraSources: transient ? transient.sources : null,
+    extraNodes: transient ? transient.nodes : null,
+    start: t,
+    end: end + 0.06,
+    cleaned: false,
+  };
+  if(oscs[0]) oscs[0].onended = () => cleanupVoice(voice);
+  oscs.forEach(o => { o.start(t); o.stop(end + 0.04); });
+  VOICES.push(voice);
+
+  // WebMIDI 输出联动（仅在用户已选输出端口时转发）
+  if(midiOutputActive()){
+    const delayMs = Math.max(0, (t - now) * 1000);
+    const durMs = Math.max(50, len * 1000);
+    const perfNow = (typeof performance !== "undefined" && typeof performance.now === "function")
+      ? performance.now() : null;
+    const onTs = (perfNow !== null && delayMs > 5) ? (perfNow + delayMs) : undefined;
+    const offTs = (perfNow !== null) ? (perfNow + delayMs + durMs) : undefined;
+    forwardMidiNoteOn(midi, safeVel, 0, onTs);
+    forwardMidiNoteOff(midi, 0, offTs);
+  }
+
+  return voice;
 }
 
 // 兼容老调用点：tone(音高, 延后秒数, 时值, 力度)
 function tone(midi, when, dur, vel){
   const a4 = (typeof state !== "undefined" && state.a4) ? state.a4 : A4_DEFAULT;
-  toneAt(midi, when, dur, vel, a4);
+  return toneAt(midi, when, dur, vel, a4);
 }
 
-// 把一份计划一次性排进时间线（先让上一批让路）
+/* ---------- 实时复音弹奏引擎（PianoTeq 交互核心） ---------- */
+
+function stealForLiveVoice(now){
+  pruneVoices();
+  // 先裁剪过多的淡出尾音（最多保留 4 声平滑淡出），防节点堆积
+  while(LIVE_RELEASING.length > 4){
+    const oldestRel = LIVE_RELEASING.shift();
+    try{ oldestRel.oscs.forEach(o => { try{ o.stop(now); }catch(_){} }); }catch(_){}
+    cleanupLiveVoice(oldestRel);
+  }
+  while((LIVE_ACTIVE.size + VOICES.length) >= MAX_VOICES){
+    // 优先窃取最早的「仅靠延音踏板保持、手指已松开」的声部
+    let victim = null;
+    for(const v of LIVE_ACTIVE.values()){
+      if(!v.held && (!victim || v.start < victim.start)) victim = v;
+    }
+    if(victim){
+      fadeOutLiveVoice(victim, now, STOP_MIN_FADE);
+      continue;
+    }
+    if(VOICES.length > 0){
+      const oldSched = VOICES.shift();
+      stopOneVoice(oldSched, now, STOP_MIN_FADE);
+      continue;
+    }
+    // 全是当前按住的实时声部：窃取最早起音的那个并做 15ms 防爆音切尾
+    let oldestHeld = null;
+    for(const v of LIVE_ACTIVE.values()){
+      if(!oldestHeld || v.start < oldestHeld.start) oldestHeld = v;
+    }
+    if(!oldestHeld) break;
+    fadeOutLiveVoice(oldestHeld, now, STOP_MIN_FADE);
+  }
+  while(LIVE_RELEASING.length > 4){
+    const oldestRel = LIVE_RELEASING.shift();
+    try{ oldestRel.oscs.forEach(o => { try{ o.stop(now); }catch(_){} }); }catch(_){}
+    cleanupLiveVoice(oldestRel);
+  }
+}
+
+function liveNoteOn(midi, velocity, opts){
+  opts = opts || {};
+  const m = Math.round(Number(midi));
+  if(!isFinite(m) || m < 0 || m > 127) return null;
+  let normVel = 0.85;
+  if(velocity !== undefined && velocity !== null && isFinite(Number(velocity))){
+    const rawV = Number(velocity);
+    if(rawV <= 0){
+      liveNoteOff(m, opts);
+      return null;
+    }
+    normVel = rawV > 1 ? Math.min(1, rawV / 127) : Math.max(0.02, rawV);
+  }
+
+  const ctx = audio();
+  if(!opts.fromMidi) forwardMidiNoteOn(m, normVel, opts.channel || 0);
+  if(!ctx || !AUDIO_MASTER) return null;
+
+  const now = ctx.currentTime;
+  const timbreKey = (opts.timbre && TIMBRES[opts.timbre]) ? opts.timbre : AUDIO_TIMBRE;
+  const T = timbreOf(timbreKey);
+
+  // 同音重击：先柔和切尾再触发新声部，绝不爆音
+  if(LIVE_ACTIVE.has(m)){
+    const prev = LIVE_ACTIVE.get(m);
+    LIVE_ACTIVE.delete(m);
+    fadeOutLiveVoice(prev, now, 0.025);
+  }
+
+  stealForLiveVoice(now);
+
+  const f = freqFor(m, opts.a4, opts.tonicPc);
+  const nyquist = ctx.sampleRate ? ctx.sampleRate * 0.48 : 20000;
+  const k = T.keyScale ? Math.max(0.35, Math.min(1.6, 440 / f)) : 1;
+
+  const filt = setupVoiceFilter(ctx, T, f, normVel, now, k);
+  const g = ctx.createGain();
+  g.gain.value = 0.0001;
+  g.gain.setValueAtTime(0.0001, now);
+  filt.connect(g); g.connect(AUDIO_MASTER);
+
+  const oscs = [], ogs = [];
+  for(const [mult, amp, type] of T.oscs){
+    const fr = f * mult;
+    if(oscs.length > 0 && fr >= nyquist) continue;
+    const o = ctx.createOscillator(), og = ctx.createGain();
+    o.type = type;
+    o._baseFreq = Math.min(nyquist, fr);
+    o.frequency.value = o._baseFreq;
+    if(PITCH_BEND_SEMITONES !== 0) applyBendToOsc(o, PITCH_BEND_SEMITONES, now);
+    og.gain.value = amp;
+    o.connect(og); og.connect(filt);
+    oscs.push(o); ogs.push(og);
+  }
+
+  // 根据当前实时复音数做温和动态缩放，防止多指满按削波
+  const livePoly = Math.max(1, LIVE_ACTIVE.size + 1);
+  const pScale = 1 / Math.pow(livePoly, 0.25);
+  const peak = Math.max(0.0002, T.gain * normVel * pScale);
+  const att = Math.max(0.002, T.attack);
+  const dec = Math.max(0.02, T.decay * k);
+  const holdVal = Math.max(0.0002, peak * T.hold);
+
+  g.gain.linearRampToValueAtTime(peak, now + att);
+  g.gain.exponentialRampToValueAtTime(holdVal, now + att + dec);
+  if(T.percussive){
+    // 钢琴/电钢/拨弦长按时的自然琴弦渐弱
+    const tailFloor = Math.max(0.0002, holdVal * 0.12);
+    g.gain.exponentialRampToValueAtTime(tailFloor, now + att + dec + 6.5 * k);
+  }
+
+  const transient = attachHammerTransient(ctx, T, f, now, normVel, pScale, AUDIO_MASTER);
+
+  const voice = {
+    midi: m,
+    timbreKey: timbreKey,
+    release: T.release || 0.08,
+    velocity: normVel,
+    g: g,
+    oscs: oscs,
+    ogs: ogs,
+    filt: filt,
+    extraSources: transient ? transient.sources : null,
+    extraNodes: transient ? transient.nodes : null,
+    start: now,
+    held: true,
+    sustained: false,
+    releasing: false,
+    releaseEnd: 0,
+    cleaned: false,
+  };
+
+  if(oscs[0]) oscs[0].onended = () => cleanupLiveVoice(voice);
+  oscs.forEach(o => { o.start(now); });
+  LIVE_ACTIVE.set(m, voice);
+  return voice;
+}
+
+function liveNoteOff(midi, opts){
+  opts = opts || {};
+  const m = Math.round(Number(midi));
+  if(!isFinite(m) || m < 0 || m > 127) return false;
+  if(!opts.fromMidi) forwardMidiNoteOff(m, opts.channel || 0);
+
+  const voice = LIVE_ACTIVE.get(m);
+  if(!voice) return false;
+  voice.held = false;
+  if(SUSTAIN_DOWN){
+    // 真实制音器逻辑：踩住延音踏板松键继续保持发声
+    voice.sustained = true;
+    return true;
+  }
+  const now = AUDIO_CTX ? AUDIO_CTX.currentTime : 0;
+  fadeOutLiveVoice(voice, now, voice.release || 0.08);
+  return true;
+}
+
+function setSustainPedal(down, opts){
+  opts = opts || {};
+  const next = !!down;
+  const prev = SUSTAIN_DOWN;
+  SUSTAIN_DOWN = next;
+
+  if(!opts.fromMidi && midiOutputActive()){
+    try{ WebMidiBridge.sendCC(64, next ? 127 : 0, opts.channel || 0); }catch(_){}
+  }
+
+  if(prev && !next){
+    // 抬踏板：统一平滑释放所有手指已松开、仅靠踏板维持的声部
+    const now = AUDIO_CTX ? AUDIO_CTX.currentTime : 0;
+    const toRelease = [];
+    for(const v of LIVE_ACTIVE.values()){
+      if(!v.held) toRelease.push(v);
+    }
+    for(const v of toRelease){
+      fadeOutLiveVoice(v, now, v.release || 0.08);
+    }
+  }
+  return SUSTAIN_DOWN;
+}
+
+function getSustainPedal(){
+  return SUSTAIN_DOWN;
+}
+
+function setPitchBend(semitones){
+  const n = Number(semitones);
+  PITCH_BEND_SEMITONES = isFinite(n) ? Math.max(-24, Math.min(24, n)) : 0;
+  const now = AUDIO_CTX ? AUDIO_CTX.currentTime : 0;
+  for(const v of LIVE_ACTIVE.values()){
+    if(v.cleaned) continue;
+    v.oscs.forEach(o => applyBendToOsc(o, PITCH_BEND_SEMITONES, now));
+  }
+  for(const v of LIVE_RELEASING){
+    if(v.cleaned) continue;
+    v.oscs.forEach(o => applyBendToOsc(o, PITCH_BEND_SEMITONES, now));
+  }
+  return PITCH_BEND_SEMITONES;
+}
+
+function getPitchBend(){
+  return PITCH_BEND_SEMITONES;
+}
+
+function allLiveNotesOff(fade, opts){
+  if(fade && typeof fade === "object"){
+    opts = fade;
+    fade = opts.fade;
+  }
+  opts = opts || {};
+  SUSTAIN_DOWN = false;
+  if(!opts.fromMidi && midiOutputActive()){
+    try{ WebMidiBridge.sendAllNotesOff(opts.channel || 0); }catch(_){}
+  }
+  const now = AUDIO_CTX ? AUDIO_CTX.currentTime : 0;
+  const raw = (fade === undefined || fade === null || typeof fade === "boolean") ? 0.03 : +fade;
+  const f = Math.max(STOP_MIN_FADE, isFinite(raw) ? raw : 0.03);
+  const active = Array.from(LIVE_ACTIVE.values());
+  LIVE_ACTIVE.clear();
+  for(const v of active) fadeOutLiveVoice(v, now, f);
+  const releasing = LIVE_RELEASING.slice();
+  for(const v of releasing){
+    if(!v.cleaned && active.indexOf(v) < 0) fadeOutLiveVoice(v, now, f);
+  }
+}
+
+function getActiveLiveMidis(){
+  return Array.from(LIVE_ACTIVE.keys()).sort((a, b) => a - b);
+}
+
+/* ---------- 节拍器与 25ms Lookahead 节拍调度器 ---------- */
+
+const METER_PLAYER_SPECS = {
+  "4/4":  { num: 4,  den: 4, groups: [2, 2] },
+  "3/4":  { num: 3,  den: 4, groups: [3] },
+  "2/4":  { num: 2,  den: 4, groups: [2] },
+  "6/8":  { num: 6,  den: 8, groups: [3, 3] },
+  "12/8": { num: 12, den: 8, groups: [3, 3, 3, 3] },
+  "5/4":  { num: 5,  den: 4, groups: [3, 2] },
+  "7/8":  { num: 7,  den: 8, groups: [2, 2, 3] },
+};
+
+function meterSpecForPlayer(meter){
+  let id = "4/4";
+  let rawObj = null;
+  if(typeof meter === "string"){
+    id = meter;
+  } else if(meter && typeof meter === "object"){
+    rawObj = meter;
+    id = meter.id || "4/4";
+  }
+  const isBuiltin = Object.prototype.hasOwnProperty.call(METER_PLAYER_SPECS, id);
+  const preset = isBuiltin ? METER_PLAYER_SPECS[id] : METER_PLAYER_SPECS["4/4"];
+  const num = isBuiltin ? preset.num : ((rawObj && (rawObj.num || rawObj.beats)) || preset.num);
+  const den = isBuiltin ? preset.den : ((rawObj && (rawObj.den || rawObj.unit)) || preset.den);
+  const clickUnit = 4 / den;
+  const barLen = num * clickUnit;
+  let groups;
+  if(isBuiltin){
+    groups = preset.groups;
+  } else if(rawObj && Array.isArray(rawObj.groups) && rawObj.groups.length){
+    // 自定义拍号：08-core-rhythm 的 groups 以四分拍为单位，按 clickUnit 换算为拍点计数
+    groups = rawObj.groups.map(g => Math.max(1, Math.round(Number(g) / clickUnit)));
+  } else {
+    groups = [num];
+  }
+  const accents = new Array(num).fill(0);
+  accents[0] = 2;
+  let cursor = 0;
+  for(let i = 0; i < groups.length; i++){
+    if(i > 0 && cursor < num) accents[cursor] = 1;
+    cursor += groups[i];
+  }
+  return {
+    id: id,
+    num: num,
+    den: den,
+    clicksPerBar: num,
+    clickUnit: clickUnit,
+    barLen: barLen,
+    accents: accents,
+  };
+}
+
+function normalizeAccentLevel(accent){
+  if(accent === true || accent === 2 || accent === "strong") return 2;
+  if(accent === 1 || accent === "sub" || accent === "secondary") return 1;
+  return 0;
+}
+
+// 节拍器单次点击：强拍清脆高音木鱼脉冲、次强拍中音脉冲、弱拍柔和低音脉冲，零削波
+function playMetronomeClick(time, accent){
+  const ctx = audio();
+  if(!ctx || !AUDIO_MASTER) return null;
+  const now = ctx.currentTime;
+  const t = (time !== undefined && time !== null && isFinite(Number(time)))
+    ? Math.max(now, Number(time))
+    : (now + 0.005);
+  const level = normalizeAccentLevel(accent);
+  const freq = level === 2 ? 1320 : (level === 1 ? 1020 : 800);
+  const peak = level === 2 ? 0.24 : (level === 1 ? 0.16 : 0.105);
+  const dur = level === 2 ? 0.038 : (level === 1 ? 0.032 : 0.026);
+
+  const osc = ctx.createOscillator();
+  const g = ctx.createGain();
+  osc.type = level === 2 ? "triangle" : "sine";
+  osc.frequency.value = freq;
+  if(typeof osc.frequency.setValueAtTime === "function" && typeof osc.frequency.exponentialRampToValueAtTime === "function"){
+    osc.frequency.setValueAtTime(freq * 1.18, t);
+    osc.frequency.exponentialRampToValueAtTime(freq, t + 0.012);
+  }
+
+  g.gain.value = 0.0001;
+  g.gain.setValueAtTime(0.0001, now);
+  if(t > now) g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(peak, t + 0.002);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+  // 干声直达：有干湿总线时走干路保持木鱼清脆，否则走主总线
+  const dest = AUDIO_DRY || AUDIO_MASTER;
+  osc.connect(g);
+  g.connect(dest);
+
+  osc.onended = function(){
+    try{ osc.disconnect(); }catch(_){}
+    try{ g.disconnect(); }catch(_){}
+  };
+  osc.start(t);
+  osc.stop(t + dur + 0.012);
+  return { time: t, accent: level, freq: freq };
+}
+
+function normalizeLookaheadEvents(rawEvents){
+  const list = Array.isArray(rawEvents) ? rawEvents : [];
+  const out = [];
+  for(let i = 0; i < list.length; i++){
+    const e = list[i];
+    if(!e) continue;
+    const atVal = e.at !== undefined ? Number(e.at) : (e.beat !== undefined ? Number(e.beat) : 0);
+    const durVal = e.dur !== undefined ? Number(e.dur) : (e.durBeats !== undefined ? Number(e.durBeats) : 1);
+    const at = isFinite(atVal) ? Math.max(0, atVal) : 0;
+    const dur = isFinite(durVal) && durVal > 0 ? durVal : 1;
+    let midis = [];
+    if(!e.rest){
+      if(Array.isArray(e.midis)){
+        midis = e.midis.map(Number).filter(n => isFinite(n) && n >= 0 && n <= 127);
+      } else if(e.midi !== undefined && e.midi !== null && isFinite(Number(e.midi))){
+        midis = [Number(e.midi)];
+      }
+    }
+    out.push({
+      midis: midis,
+      at: at,
+      dur: dur,
+      vel: (e.vel !== undefined && isFinite(Number(e.vel))) ? Number(e.vel) : 0.9,
+      step: e.step !== undefined ? e.step : i,
+      rest: !!e.rest || midis.length === 0,
+      a4: e.a4,
+      tonicPc: e.tonicPc,
+      raw: e,
+    });
+  }
+  out.sort((a, b) => a.at - b.at);
+  return out;
+}
+
+// 25ms Timer + 120ms Lookahead 精密节拍调度器
+function createLookaheadPlayer(opts){
+  opts = opts || {};
+  const LOOKAHEAD_MS = 25;
+  const LOOKAHEAD_WINDOW = 0.12;
+
+  const spec = meterSpecForPlayer(opts.meter || "4/4");
+  const normEvents = normalizeLookaheadEvents(opts.events);
+  const onStep = typeof opts.onStep === "function" ? opts.onStep : null;
+  const onBeat = typeof opts.onBeat === "function" ? opts.onBeat : null;
+  const onEnd = typeof opts.onEnd === "function" ? opts.onEnd : null;
+
+  let curBpm = clampBpm(opts.bpm);
+  let isLoop = !!opts.loop;
+  let useMetronome = !!opts.metronome;
+
+  function clampBpm(b){
+    const n = Number(b);
+    if(!isFinite(n) || n <= 0) return 100;
+    return Math.max(20, Math.min(300, n));
+  }
+
+  const hasFixedTotal = opts.totalBeats !== undefined && isFinite(Number(opts.totalBeats)) && Number(opts.totalBeats) > 0;
+  let maxEventEnd = 0;
+  for(const e of normEvents){
+    if(e.at + e.dur > maxEventEnd) maxEventEnd = e.at + e.dur;
+  }
+  let seqLenBeats = 0;
+  if(hasFixedTotal){
+    seqLenBeats = Number(opts.totalBeats);
+  } else if(normEvents.length > 0){
+    if(isLoop){
+      seqLenBeats = Math.max(spec.barLen, Math.ceil((maxEventEnd - 1e-6) / spec.barLen) * spec.barLen);
+    } else {
+      seqLenBeats = Math.max(spec.clickUnit, maxEventEnd);
+    }
+  } else {
+    seqLenBeats = spec.barLen;
+  }
+
+  let playing = false;
+  let paused = false;
+  let timerId = null;
+  let anchorTime = 0;
+  let anchorBeat = 0;
+  let pausedBeat = 0;
+  let loopCount = 0;
+  let nextEventIdx = 0;
+  let nextClickBeat = 0;
+  let clickCount = 0;
+  let allScheduled = false;
+  let playerVoices = [];
+
+  function beatAt(time){
+    return anchorBeat + (time - anchorTime) * (curBpm / 60);
+  }
+
+  function timeForBeat(beat){
+    return anchorTime + (beat - anchorBeat) * (60 / curBpm);
+  }
+
+  function clearTimer(){
+    if(timerId !== null){
+      clearInterval(timerId);
+      timerId = null;
+    }
+  }
+
+  function stopPlayerVoices(fade){
+    if(!AUDIO_CTX || !playerVoices.length) return;
+    const now = AUDIO_CTX.currentTime;
+    const f = Math.max(STOP_MIN_FADE, fade || 0.025);
+    const list = playerVoices.slice();
+    playerVoices = [];
+    for(const v of list){
+      if(v && !v.cleaned){
+        const vi = VOICES.indexOf(v);
+        if(vi >= 0) VOICES.splice(vi, 1);
+        stopOneVoice(v, now, f);
+      }
+    }
+  }
+
+  function alignCursorsToBeat(targetBeat){
+    if(seqLenBeats > 0 && normEvents.length > 0){
+      loopCount = isLoop ? Math.floor((targetBeat + 1e-9) / seqLenBeats) : 0;
+      const inLoopBeat = targetBeat - loopCount * seqLenBeats;
+      nextEventIdx = 0;
+      while(nextEventIdx < normEvents.length && normEvents[nextEventIdx].at < inLoopBeat - 1e-6){
+        nextEventIdx++;
+      }
+      if(nextEventIdx >= normEvents.length){
+        if(isLoop){
+          nextEventIdx = 0;
+          loopCount++;
+          allScheduled = false;
+        } else {
+          allScheduled = true;
+        }
+      } else {
+        allScheduled = false;
+      }
+    } else {
+      loopCount = 0;
+      nextEventIdx = 0;
+      allScheduled = false;
+    }
+    const clicksSoFar = Math.ceil((targetBeat - 1e-9) / spec.clickUnit);
+    clickCount = Math.max(0, clicksSoFar);
+    nextClickBeat = clickCount * spec.clickUnit;
+  }
+
+  function tick(){
+    if(!playing || !AUDIO_CTX) return;
+    const now = AUDIO_CTX.currentTime;
+    const horizonTime = now + LOOKAHEAD_WINDOW;
+    const horizonBeat = beatAt(horizonTime);
+
+    // 1) 排程 120ms 视窗内的节拍器点击与 onBeat 回调
+    while(nextClickBeat <= horizonBeat + 1e-9){
+      if(!isLoop && normEvents.length > 0 && nextClickBeat >= (loopCount + 1) * seqLenBeats - 1e-9) break;
+      const clickTime = Math.max(now, timeForBeat(nextClickBeat));
+      const bar = Math.floor((nextClickBeat + 1e-9) / spec.barLen);
+      const posInBar = ((nextClickBeat % spec.barLen) + spec.barLen) % spec.barLen;
+      const beatInBar = Math.round(posInBar / spec.clickUnit) % spec.clicksPerBar;
+      const accent = spec.accents[beatInBar] || 0;
+      if(useMetronome) playMetronomeClick(clickTime, accent);
+      if(onBeat){
+        try{
+          onBeat({
+            beatIndex: clickCount,
+            bar: bar,
+            beatInBar: beatInBar,
+            accent: accent,
+            time: clickTime,
+            beat: nextClickBeat,
+          });
+        }catch(_){}
+      }
+      nextClickBeat += spec.clickUnit;
+      clickCount++;
+    }
+
+    // 2) 排程 120ms 视窗内的音符事件
+    while(normEvents.length > 0 && !allScheduled){
+      const ev = normEvents[nextEventIdx];
+      const evAbsBeat = loopCount * seqLenBeats + ev.at;
+      if(evAbsBeat > horizonBeat + 1e-9) break;
+      const evTime = Math.max(now, timeForBeat(evAbsBeat));
+      const evDurSec = Math.max(0.05, ev.dur * (60 / curBpm));
+
+      if(!ev.rest && ev.midis.length > 0){
+        const polyScale = 1 / Math.sqrt(ev.midis.length);
+        for(const m of ev.midis){
+          const v = toneAt(
+            m,
+            0,
+            evDurSec,
+            ev.vel,
+            ev.a4 !== undefined ? ev.a4 : opts.a4,
+            ev.tonicPc !== undefined ? ev.tonicPc : opts.tonicPc,
+            evTime,
+            polyScale
+          );
+          if(v) playerVoices.push(v);
+        }
+      }
+
+      if(onStep){
+        try{
+          onStep({
+            step: ev.step,
+            index: nextEventIdx,
+            loop: loopCount,
+            beat: evAbsBeat,
+            time: evTime,
+            event: ev.raw,
+          });
+        }catch(_){}
+      }
+
+      nextEventIdx++;
+      if(nextEventIdx >= normEvents.length){
+        if(isLoop){
+          nextEventIdx = 0;
+          loopCount++;
+        } else {
+          allScheduled = true;
+        }
+      }
+    }
+
+    // 清理已完成的局部声部引用
+    if(playerVoices.length > 32){
+      playerVoices = playerVoices.filter(v => v && !v.cleaned);
+    }
+
+    // 3) 非循环模式结束检测
+    if(!isLoop && normEvents.length > 0 && allScheduled){
+      const endTime = timeForBeat((loopCount + 1) * seqLenBeats);
+      if(now >= endTime - 0.005){
+        clearTimer();
+        playing = false;
+        paused = false;
+        if(onEnd){
+          try{ onEnd(); }catch(_){}
+        }
+      }
+    }
+  }
+
+  function start(){
+    const ctx = audio();
+    if(!ctx) return false;
+    clearTimer();
+    stopPlayerVoices(0.02);
+    playing = true;
+    paused = false;
+    pausedBeat = 0;
+    anchorBeat = 0;
+    anchorTime = ctx.currentTime + 0.02;
+    loopCount = 0;
+    nextEventIdx = 0;
+    nextClickBeat = 0;
+    clickCount = 0;
+    allScheduled = false;
+    tick();
+    if(playing) timerId = setInterval(tick, LOOKAHEAD_MS);
+    return true;
+  }
+
+  function pause(){
+    if(!playing) return false;
+    const now = AUDIO_CTX ? AUDIO_CTX.currentTime : anchorTime;
+    pausedBeat = Math.max(0, beatAt(now));
+    clearTimer();
+    stopPlayerVoices(0.02);
+    playing = false;
+    paused = true;
+    return true;
+  }
+
+  function resume(){
+    if(!paused) return false;
+    const ctx = audio();
+    if(!ctx) return false;
+    playing = true;
+    paused = false;
+    anchorBeat = pausedBeat;
+    anchorTime = ctx.currentTime + 0.015;
+    alignCursorsToBeat(pausedBeat);
+    tick();
+    if(playing) timerId = setInterval(tick, LOOKAHEAD_MS);
+    return true;
+  }
+
+  function stop(){
+    clearTimer();
+    stopPlayerVoices(0.025);
+    playing = false;
+    paused = false;
+    pausedBeat = 0;
+    anchorBeat = 0;
+    loopCount = 0;
+    nextEventIdx = 0;
+    nextClickBeat = 0;
+    clickCount = 0;
+    allScheduled = false;
+  }
+
+  function setBpm(newBpm){
+    const next = clampBpm(newBpm);
+    if(playing && AUDIO_CTX){
+      const now = AUDIO_CTX.currentTime;
+      anchorBeat = Math.max(0, beatAt(now));
+      anchorTime = now;
+    }
+    curBpm = next;
+    return curBpm;
+  }
+
+  function setMetronome(on){
+    useMetronome = !!on;
+    return useMetronome;
+  }
+
+  function setLoop(on){
+    isLoop = !!on;
+    if(isLoop){
+      if(!hasFixedTotal && normEvents.length > 0 && loopCount === 0){
+        seqLenBeats = Math.max(spec.barLen, Math.ceil((maxEventEnd - 1e-6) / spec.barLen) * spec.barLen);
+      }
+      if(normEvents.length > 0 && allScheduled){
+        allScheduled = false;
+        if(nextEventIdx >= normEvents.length){
+          nextEventIdx = 0;
+          loopCount++;
+        }
+        if(playing) tick();
+      }
+    } else if(normEvents.length > 0 && !allScheduled && nextEventIdx === 0 && loopCount > 0){
+      // 已排完上一轮全部音符、尚未进入新一轮时关闭循环：结束在上一轮末尾
+      loopCount--;
+      nextEventIdx = normEvents.length;
+      allScheduled = true;
+    }
+    return isLoop;
+  }
+
+  function getCurrentBeat(){
+    if(paused) return pausedBeat;
+    if(!playing || !AUDIO_CTX) return 0;
+    return Math.max(0, beatAt(AUDIO_CTX.currentTime));
+  }
+
+  return {
+    start: start,
+    pause: pause,
+    resume: resume,
+    stop: stop,
+    setBpm: setBpm,
+    getBpm: function(){ return curBpm; },
+    setMetronome: setMetronome,
+    setLoop: setLoop,
+    isPlaying: function(){ return playing; },
+    isPaused: function(){ return paused; },
+    getCurrentBeat: getCurrentBeat,
+    _tick: tick,
+  };
+}
+
+/* ---------- 批量事件排程 ---------- */
+
+// 计算某事件起音时刻的同时发声数，用于 1/sqrt(poly) 柔顺增益归一
+function eventPolyAt(events, ev){
+  const at = ev.at || 0;
+  let c = 0;
+  for(const o of events){
+    const oa = o.at || 0;
+    const od = Math.max(0.14, isFinite(+o.dur) ? +o.dur : 0.4);
+    if(oa <= at + 0.025 && oa + od > at) c++;
+  }
+  return Math.max(1, c);
+}
+
+// 把一份计划一次性排进时间线（单次捕获 t0 防量子漂移，suspended 时等待 resume 再排程）
 // tonicPc 可选：覆盖本次播放的纯律参照主音（听辨测验用），不改全局 TUNING_ROOT
 function playEvents(events, a4, tonicPc){
   if(!events || !events.length) return;
-  audio();
+  const ctx = audio(true);
+  if(!ctx) return;
   stopVoices();
-  events.forEach(e => toneAt(e.midi, e.at, e.dur, e.vel, a4, tonicPc));
+  const gen = PLAY_GEN;
+  const schedule = () => {
+    if(gen !== PLAY_GEN || !AUDIO_CTX || AUDIO_CTX.state === "closed") return;
+    const t0 = AUDIO_CTX.currentTime + 0.025;
+    events.forEach(e => {
+      const poly = eventPolyAt(events, e);
+      toneAt(e.midi, e.at, e.dur, e.vel, a4, tonicPc, t0, 1 / Math.sqrt(poly));
+    });
+  };
+  if((ctx.state === "suspended" || ctx.state === "interrupted") && typeof ctx.resume === "function"){
+    try{
+      const p = ctx.resume();
+      if(p && typeof p.then === "function"){
+        p.then(schedule, schedule);
+        return;
+      }
+    }catch(_){}
+  }
+  schedule();
 }
 
 /* ---------- 持续主音（drone）：垫在下面当调性锚点 ---------- */
@@ -267,15 +1466,22 @@ function droneMidi(tonicPc){
 
 function droneOn(tonicPc, a4){
   const midi = droneMidi(tonicPc);
+  const refA4 = (a4 === undefined || a4 === null)
+    ? (typeof state !== "undefined" && state.a4 ? state.a4 : A4_DEFAULT)
+    : a4;
   // A4 变了也要重建振荡器，否则 drone 留在旧频率、与已移调的上层音刺耳失谐
-  if(DRONE && DRONE.midi === midi && DRONE.a4 === a4) return;
+  if(DRONE && DRONE.midi === midi && DRONE.a4 === refA4) return;
   droneOff();
   const ctx = audio();
-  const f = freqOf(midi, a4);
+  if(!ctx || !AUDIO_MASTER) return;
+  const f = freqOf(midi, refA4);
   const filt = ctx.createBiquadFilter();
   filt.type = "lowpass"; filt.frequency.value = 1100;
   const g = ctx.createGain();
-  const oscs = [];
+  const t = ctx.currentTime;
+  g.gain.value = 0.0001;
+  g.gain.setValueAtTime(0.0001, t);
+  const oscs = [], ogs = [];
   // 稍微失谐的双主音 + 弱八度 + 极弱十二度：听上去像风箱，不像合成器
   [[f, "sine", -4, 1], [f, "sine", 4, 1], [f * 2, "sine", 2, 0.34], [f * 3, "sine", -2, 0.12]]
     .forEach(([fr, type, cents, amp]) => {
@@ -283,29 +1489,43 @@ function droneOn(tonicPc, a4){
       o.type = type;
       o.frequency.value = fr * Math.pow(2, cents / 1200);
       og.gain.value = amp;
-      o.connect(og); og.connect(filt); o.start(); oscs.push(o);
+      o.connect(og); og.connect(filt); o.start(t); oscs.push(o); ogs.push(og);
     });
   filt.connect(g); g.connect(AUDIO_MASTER);
-  const t = ctx.currentTime;
-  g.gain.setValueAtTime(0.0001, t);
   g.gain.linearRampToValueAtTime(0.085, t + 0.7);
-  DRONE = {midi: midi, a4: a4, g: g, oscs: oscs, filt: filt};
+  DRONE = {midi: midi, a4: refA4, g: g, oscs: oscs, ogs: ogs, filt: filt};
 }
 
 function droneOff(){
   if(!DRONE) return;
-  const ctx = audio(), d = DRONE;
+  const d = DRONE;
   DRONE = null;
+  const ctx = AUDIO_CTX;
+  const disconnectDrone = () => {
+    d.oscs.forEach(o => { try{ o.disconnect(); }catch(_){} });
+    (d.ogs || []).forEach(og => { try{ og.disconnect(); }catch(_){} });
+    try{ d.filt.disconnect(); }catch(_){}
+    try{ d.g.disconnect(); }catch(_){}
+  };
+  if(!ctx || ctx.state === "closed"){
+    d.oscs.forEach(o => { try{ o.stop(); }catch(_){} });
+    disconnectDrone();
+    return;
+  }
   const t = ctx.currentTime;
-  d.g.gain.cancelScheduledValues(t);
-  d.g.gain.setValueAtTime(Math.max(0.0001, d.g.gain.value), t);
-  d.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
-  setTimeout(() => { d.oscs.forEach(o => { try{ o.stop(); }catch(e){} }); }, 700);
+  try{
+    holdGainAt(d.g.gain, t, 0.0002);
+    d.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
+    if(d.oscs[0]) d.oscs[0].onended = disconnectDrone;
+    d.oscs.forEach(o => { try{ o.stop(t + 0.48); }catch(_){} });
+  }catch(_){
+    disconnectDrone();
+  }
 }
 
 function droneIsOn(){ return !!DRONE; }
 
-/* ---------- 应用层薄壳：取当前设置 → 算计划 → 发声 ---------- */
+/* ---------- 应用层薄壳：取当前设置 -> 算计划 -> 发声 ---------- */
 function withTune(opts){
   const o = Object.assign({}, opts || {});
   if(o.oct === undefined) o.oct = state.oct;

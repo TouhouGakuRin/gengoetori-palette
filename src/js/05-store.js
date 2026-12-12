@@ -20,29 +20,70 @@ const PERSIST_KEY = {
   timbre: "mlab-timbre",
   tuning: "mlab-tuning",
   drone: "mlab-drone",
+  // v2.0 新增持久化键
+  instView: "mlab-inst",
+  reverb: "mlab-reverb",
+  libCollapsed: "mlab-lib-col",
+  stageSpan: "mlab-stage-span",
+  stageGuide: "mlab-stage-guide",
+  stageKeys: "mlab-stage-keys",
+  quizFixedTonic: "mlab-quiz-fixed",
   // 「你现在在看哪」也要记：以前这些值只活在内存里，重启永远回到 C 伊奥尼亚
   A: "mlab-A",
   tone: "mlab-tone",
   B: "mlab-B",
   chord: "mlab-chord",
   pentaChord: "mlab-penta-chord",
+  b4: "mlab-b4",
+  b7: "mlab-b7",
 };
 
 // 会话键：大多数被老代码直接赋值（state.A = …），不经过 set()，
 // 所以由 renderAll 末尾的 scheduleSessionSave() 批量落盘。
-const SESSION_KEYS = ["A", "tone", "B", "chord", "pentaChord"];
+const SESSION_KEYS = ["A", "tone", "B", "chord", "pentaChord", "b4", "b7"];
 
-const PERSIST_TYPE = { oct: "int", a4: "num", inv: "int", drone: "bool",
-  tone: "int", chord: "int" };
-const PERSIST_RANGE = { oct: [-2, 2], a4: [400, 480], inv: [0, 3],
-  tone: [0, 11], chord: [0, 11] };
-const PERSIST_ENUM = { voicing: ["3", "7"], spread: ["open", "close"], theme: ["dark", "light"],
-  accent: ["ice", "violet", "mint", "amber", "rose"],
-  timbre: ["tri", "piano", "ep", "organ", "sine"],
-  pentaChord: ["tertian", "quintal"], tuning: ["et", "just"] };
+const PERSIST_TYPE = {
+  oct: "int", a4: "num", inv: "int", drone: "bool",
+  reverb: "num", libCollapsed: "bool",
+  stageSpan: "int", stageGuide: "bool", stageKeys: "bool", quizFixedTonic: "bool",
+  tone: "int", chord: "int", b4: "int", b7: "int",
+};
+const PERSIST_RANGE = {
+  oct: [-2, 2], a4: [400, 480], inv: [0, 3],
+  reverb: [0, 0.6],
+  tone: [0, 11], chord: [0, 11],
+};
+const PERSIST_ENUM = {
+  voicing: ["3", "7"],
+  spread: ["open", "close"],
+  theme: ["light", "dark", "slate", "carbon"],
+  accent: ["cobalt", "vermilion", "celadon", "ochre"],
+  timbre: ["grand", "ep", "harpsi", "organ", "pad", "tri", "piano", "sine"],
+  instView: ["piano", "guitar", "strip"],
+  stageSpan: [49, 61, 88],
+  pentaChord: ["tertian", "quintal"],
+  tuning: ["et", "just"],
+  b4: [0, 5, 6],
+  b7: [0, 10, 11],
+};
+
+// v1.x 旧主色向 v2.0 矿物主色平滑迁移
+const ACCENT_MIGRATE = {
+  blue: "cobalt",
+  ice: "cobalt",
+  mint: "celadon",
+  amber: "ochre",
+  violet: "cobalt",
+  rose: "vermilion",
+};
+
+function migrateAccent(v){
+  return Object.prototype.hasOwnProperty.call(ACCENT_MIGRATE, v) ? ACCENT_MIGRATE[v] : v;
+}
 
 function createStore(initial){
   const data = Object.assign({}, initial || {});
+  if(data.accent !== undefined) data.accent = migrateAccent(data.accent);
   const subs = [];
   function clamp(k, v){
     if(PERSIST_TYPE[k] === "bool") return !!v;
@@ -52,7 +93,12 @@ function createStore(initial){
       if(!isFinite(t)) return data[k];
       return Math.max(lo, Math.min(hi, t));
     }
-    if(PERSIST_ENUM[k] && PERSIST_ENUM[k].indexOf(v) < 0) return data[k];
+    if(PERSIST_ENUM[k]){
+      let val = PERSIST_TYPE[k] === "int" ? Math.round(+v) : v;
+      if(k === "accent") val = migrateAccent(val);
+      if(PERSIST_ENUM[k].indexOf(val) < 0) return data[k];
+      return val;
+    }
     return v;
   }
 
@@ -90,15 +136,26 @@ function createStore(initial){
     },
 
     // 仅测试用：不碰 localStorage
-    _reset(){ for(const k in initial) data[k] = initial[k]; },
+    _reset(){ sessionSuspended = false; for(const k in initial) data[k] = initial[k]; },
 
     // 会话键批量落盘：这些值大多被老代码直接赋值，不经过 set()
     saveSession(){
+      if(sessionSuspended) return;
       for(const k of SESSION_KEYS){
         if(k in data) persist(k, data[k]);
       }
     },
+
+    // 恢复出厂 / 导入备份重载前调用：取消待落盘定时器并阻止 pagehide 覆写
+    suspendSessionSave(){
+      sessionSuspended = true;
+      if(sessionTimer){
+        clearTimeout(sessionTimer);
+        sessionTimer = 0;
+      }
+    },
   };
+  sessionSuspended = false;
   lastStore = api;
   return api;
 }
@@ -106,19 +163,20 @@ function createStore(initial){
 // 只有一个仓库实例，调度器记住它就够；400ms 合并一次，拖滑杆也不会每帧都写
 let lastStore = null;
 let sessionTimer = 0;
+let sessionSuspended = false;
 
 function scheduleSessionSave(){
-  if(typeof setTimeout !== "function" || sessionTimer) return;
+  if(sessionSuspended || typeof setTimeout !== "function" || sessionTimer) return;
   sessionTimer = setTimeout(function(){
     sessionTimer = 0;
-    if(lastStore) lastStore.saveSession();
+    if(!sessionSuspended && lastStore) lastStore.saveSession();
   }, 400);
 }
 
 // 关窗口 / 切后台前补一次，别等 400ms 的定时器
 if(typeof window !== "undefined" && typeof window.addEventListener === "function"){
   window.addEventListener("pagehide", function(){
-    if(lastStore) lastStore.saveSession();
+    if(!sessionSuspended && lastStore) lastStore.saveSession();
   });
 }
 
@@ -141,6 +199,7 @@ function read(k){
     else if(t === "bool") v = s === "1" || s === "true";
     else v = s;
 
+    if(k === "accent") v = migrateAccent(v);
     if(PERSIST_RANGE[k]){
       const [lo, hi] = PERSIST_RANGE[k];
       if(!isFinite(v) || v < lo || v > hi) return undefined;

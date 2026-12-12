@@ -27,7 +27,24 @@ function renderTune(env){
   }
 
   const inp = $("#a4In");
-  if(inp && document.activeElement !== inp) inp.value = state.a4;
+  if(inp){
+    if(document.activeElement !== inp) inp.value = state.a4;
+    if(!inp.dataset.scrubWired){
+      inp.dataset.scrubWired = "1";
+      if(typeof bindScrubNumber === "function"){
+        bindScrubNumber(inp, {
+          min: 400, max: 480, step: 0.5, fineStep: 0.1, defaultVal: 440,
+          onChange(v){ setA4(v); },
+          onCommit(v){ setA4(v); },
+        });
+      }
+      inp.addEventListener("change", () => {
+        const v = parseFloat(inp.value);
+        if(isFinite(v)) setA4(v);
+        else inp.value = state.a4;
+      });
+    }
+  }
 
   document.querySelectorAll("[data-a4]").forEach(b =>
     b.classList.toggle("on", Math.abs(+b.dataset.a4 - state.a4) < 0.05));
@@ -44,6 +61,13 @@ function renderTune(env){
           const ct = just ? ` <i class="ct">${(justCents(m - tpc) >= 0 ? "+" : "")}${justCents(m - tpc).toFixed(1)}c</i>` : "";
           return `<span class="fq"><b>${n}${Math.floor(m / 12) - 1}</b> ${hz.toFixed(2)}${ct}</span>`;
         }).join("");
+  }
+  const sum = $("#toneSummary");
+  if(sum){
+    const tunS = state.tuning === "just" ? "纯律" : "十二平均律";
+    const octS = state.oct ? ` · 八度 ${(state.oct > 0 ? "+" : "") + state.oct}` : "";
+    const drS = state.drone ? " · 持续主音开" : "";
+    sum.textContent = `调音与律制 · ${state.a4} Hz · ${tunS}${octS}${drS}`;
   }
   if(typeof syncTuneUI === "function") syncTuneUI();
 }

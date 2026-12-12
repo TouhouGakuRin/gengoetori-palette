@@ -106,6 +106,114 @@ test("store：load 只接受合法值", () => {
   assert.equal(s3.get("theme"), "light");
 });
 
+test("store：五声偏音 b4/b7 纳入持久化并做枚举守卫", () => {
+  LS.clear();
+  const s1 = ML.createStore({ b4: 0, b7: 0 });
+  s1.set("b4", 5);
+  s1.set("b7", 11);
+  assert.equal(LS.getItem("mlab-b4"), "5");
+  assert.equal(LS.getItem("mlab-b7"), "11");
+  s1.set("b4", 99);
+  s1.set("b7", 7);
+  assert.equal(s1.get("b4"), 5, "非法 b4 应被忽略");
+  assert.equal(s1.get("b7"), 11, "非法 b7 应被忽略");
+
+  const s2 = ML.createStore({ b4: 0, b7: 0 });
+  s2.load();
+  assert.equal(s2.get("b4"), 5);
+  assert.equal(s2.get("b7"), 11);
+});
+
+test("store：suspendSessionSave 阻止 saveSession 覆写已清空的 localStorage", () => {
+  LS.clear();
+  const s = ML.createStore({ A: "dor", tone: 2, B: "ion", chord: 3, pentaChord: "tertian", b4: 5, b7: 0 });
+  s.saveSession();
+  assert.equal(LS.getItem("mlab-A"), "dor");
+  LS.clear();
+  s.suspendSessionSave();
+  s.saveSession();
+  assert.equal(LS.getItem("mlab-A"), null, "暂停后不得再写回旧会话键");
+  assert.equal(LS.getItem("mlab-tone"), null);
+});
+
+test("store：v2.0 四主题、旧主色平滑迁移与 8 音色枚举校验", () => {
+  LS.clear();
+  const s = ML.createStore({ theme: "dark", accent: "cobalt", timbre: "tri" });
+  for(const th of ["light", "dark", "slate", "carbon"]){
+    s.set("theme", th);
+    assert.equal(s.get("theme"), th);
+    assert.equal(LS.getItem("mlab-theme"), th);
+  }
+  s.set("theme", "neon");
+  assert.equal(s.get("theme"), "carbon", "非法主题应被忽略");
+
+  // 旧主色 set() 迁移
+  s.set("accent", "blue");   assert.equal(s.get("accent"), "cobalt");
+  s.set("accent", "mint");   assert.equal(s.get("accent"), "celadon");
+  s.set("accent", "amber");  assert.equal(s.get("accent"), "ochre");
+  s.set("accent", "violet"); assert.equal(s.get("accent"), "cobalt");
+  s.set("accent", "vermilion"); assert.equal(s.get("accent"), "vermilion");
+  s.set("accent", "invalid"); assert.equal(s.get("accent"), "vermilion", "非法主色应被忽略");
+
+  // 旧主色 localStorage load() 迁移
+  for(const [oldVal, expected] of [["blue", "cobalt"], ["mint", "celadon"], ["amber", "ochre"], ["violet", "cobalt"]]){
+    LS.clear();
+    LS.setItem("mlab-accent", oldVal);
+    const s2 = ML.createStore({ accent: "vermilion" });
+    s2.load();
+    assert.equal(s2.get("accent"), expected, `旧主色 ${oldVal} 应迁移为 ${expected}`);
+  }
+
+  // 8 音色支持
+  for(const tb of ["grand", "ep", "harpsi", "organ", "pad", "tri", "piano", "sine"]){
+    s.set("timbre", tb);
+    assert.equal(s.get("timbre"), tb);
+  }
+});
+
+test("store：v2.0 新增键 instView / reverb / libCollapsed / stage* / quizFixedTonic 持久化与边界", () => {
+  LS.clear();
+  const s1 = ML.createStore({
+    instView: "piano", reverb: 0.2, libCollapsed: false,
+    stageSpan: 61, stageGuide: true, stageKeys: true, quizFixedTonic: false,
+  });
+  s1.set("instView", "guitar");
+  s1.set("reverb", 0.45);
+  s1.set("libCollapsed", true);
+  s1.set("stageSpan", 88);
+  s1.set("stageGuide", false);
+  s1.set("stageKeys", false);
+  s1.set("quizFixedTonic", true);
+
+  assert.equal(LS.getItem("mlab-inst"), "guitar");
+  assert.equal(LS.getItem("mlab-reverb"), "0.45");
+  assert.equal(LS.getItem("mlab-lib-col"), "1");
+  assert.equal(LS.getItem("mlab-stage-span"), "88");
+  assert.equal(LS.getItem("mlab-stage-guide"), "0");
+  assert.equal(LS.getItem("mlab-stage-keys"), "0");
+  assert.equal(LS.getItem("mlab-quiz-fixed"), "1");
+
+  // 范围与枚举夹取
+  s1.set("reverb", 1.5); assert.equal(s1.get("reverb"), 0.6);
+  s1.set("reverb", -1);  assert.equal(s1.get("reverb"), 0);
+  s1.set("reverb", 0.35);
+  s1.set("instView", "violin"); assert.equal(s1.get("instView"), "guitar");
+  s1.set("stageSpan", 76);      assert.equal(s1.get("stageSpan"), 88);
+
+  const s2 = ML.createStore({
+    instView: "piano", reverb: 0.2, libCollapsed: false,
+    stageSpan: 61, stageGuide: true, stageKeys: true, quizFixedTonic: false,
+  });
+  s2.load();
+  assert.equal(s2.get("instView"), "guitar");
+  assert.equal(s2.get("reverb"), 0.35);
+  assert.equal(s2.get("libCollapsed"), true);
+  assert.equal(s2.get("stageSpan"), 88);
+  assert.equal(s2.get("stageGuide"), false);
+  assert.equal(s2.get("stageKeys"), false);
+  assert.equal(s2.get("quizFixedTonic"), true);
+});
+
 /* ---------------- 音频计划 ---------------- */
 
 test("freqOf：十二平均律，A4=440 与自定义参考都正确", () => {
@@ -250,14 +358,18 @@ test("playQuiz：音阶与主和弦在同一条时间线上全部出声（后来
   }));
   const firstScale = Math.min(...recs.map(r => r.start));
   assert.ok(firstScale < 0.1, `音阶第一音应立刻起振，实际 ${firstScale}`);
-  const chordStarts = recs.filter(r => r.start > 1.9 && r.start < 2.4);
-  assert.ok(chordStarts.length >= 8, "2.1s 处应有主和弦的 8 个分音振荡器");
+  const chordStarts = recs.filter(r => r.start > 2.3 && r.start < 2.8);
+  assert.ok(chordStarts.length >= 8, "主和弦应在音阶结束后(2.3~2.8s)完整排布 8 个分音振荡器");
   for(const r of recs){
     assert.ok(r.lastStop > r.start,
       `振荡器 start=${r.start?.toFixed(2)} 被提前掐到 ${r.lastStop?.toFixed(2)} —— 多批次播放被 stopVoices 误杀`);
   }
-  // 音阶的音都应活到自己的自然结尾（不被剪成几十毫秒）
-  const scaleRecs = recs.filter(r => r.start < 1.9);
+  // 音阶的音都应活到自己的自然结尾，且主和弦起音不与音阶末音重叠
+  const scaleRecs = recs.filter(r => r.start <= 2.3);
+  const lastScaleEnd = Math.max(...scaleRecs.map(r => r.origEnd));
+  const firstChordStart = Math.min(...chordStarts.map(r => r.start));
+  assert.ok(firstChordStart >= lastScaleEnd - 0.05,
+    `主和弦起音(${firstChordStart.toFixed(3)})不应早于音阶末音结束(${lastScaleEnd.toFixed(3)})`);
   for(const r of scaleRecs){
     assert.ok(r.lastStop >= r.origEnd - 1e-9,
       `start=${r.start.toFixed(2)} 的音被剪短：原定 ${r.origEnd.toFixed(2)}，实际 ${r.lastStop.toFixed(2)}`);

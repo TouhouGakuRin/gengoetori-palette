@@ -12,6 +12,10 @@ import { dirname, join } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const shell = await readFile(join(here, "src/shell.html"), "utf8");
+if (!shell.includes("/*@JS*/")) {
+  console.error("✗ src/shell.html 缺少 /*@JS*/ 占位符");
+  process.exit(1);
+}
 const version = (await readFile(join(here, "VERSION"), "utf8")).trim();
 const dir = join(here, "src/js");
 const files = (await readdir(dir)).filter(f => f.endsWith(".js")).sort();
@@ -25,10 +29,6 @@ const banner = `/* built ${new Date().toISOString()} · ${files.length} modules 
 const out = shell.replace("/*@JS*/", () => [banner, ...parts].join("\n\n"))
   .replaceAll("__VERSION__", version);
 
-if (!out.includes("ML_BOOT")) {
-  // 兜底：先不做整体自检，只提示
-  console.warn("⚠ 输出里没找到 ML_BOOT 标记（正常，等主模块接入后再加）");
-}
 await writeFile(join(here, "index.html"), out, "utf8");
 console.log(`built index.html · ${files.length} module(s) · ${out.length} chars`);
 console.log(files.map(f => "  - " + f).join("\n"));

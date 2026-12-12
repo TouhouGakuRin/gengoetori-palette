@@ -73,6 +73,21 @@ function sanitizeDeckValue(v){
   }catch(_){ return v; }
 }
 
+function sanitizeQuizStatsValue(v){
+  if(typeof v !== "string") return v;
+  try{
+    const d = JSON.parse(v);
+    if(!d || typeof d !== "object" || Array.isArray(d)) return JSON.stringify({ correct: 0, total: 0, streak: 0, bestStreak: 0 });
+    const total = Math.max(0, Math.floor(Number(d.total) || 0));
+    const correct = Math.max(0, Math.min(total, Math.floor(Number(d.correct) || 0)));
+    const streak = Math.max(0, Math.floor(Number(d.streak) || 0));
+    const bestStreak = Math.max(streak, Math.floor(Number(d.bestStreak) || 0));
+    return JSON.stringify({ correct, total, streak, bestStreak });
+  }catch(_){
+    return JSON.stringify({ correct: 0, total: 0, streak: 0, bestStreak: 0 });
+  }
+}
+
 /* 解析并校验；不认识的一律拒绝，不做"尽力而为"的猜测 */
 function parseBackup(text){
   let data;
@@ -103,12 +118,16 @@ function parseBackup(text){
     if(v !== null && typeof v !== "string") continue;
     chars += k.length + String(v == null ? "" : v).length;
     if(chars > BACKUP_MAX_BYTES) return { ok:false, reason:"备份体积超限" };
-    out[k] = (k === "mlab-deck") ? sanitizeDeckValue(v) : v;
+    if(k === "mlab-deck") out[k] = sanitizeDeckValue(v);
+    else if(k === "mlab-quiz-stats") out[k] = sanitizeQuizStatsValue(v);
+    else out[k] = v;
   }
+  const count = Object.keys(out).length;
+  if(count === 0) return { ok:false, reason:"备份里没有可恢复的有效条目" };
   return {
     ok:true,
     entries: out,
-    count: Object.keys(out).length,
+    count: count,
     appVersion: String(data.appVersion || ""),
     exportedAt: String(data.exportedAt || ""),
   };
@@ -171,14 +190,19 @@ function exportBackup(){
   const text = JSON.stringify(payload, null, 2);
   try{
     const blob = new Blob([text], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = backupFileName(payload.appVersion);
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    const filename = backupFileName(payload.appVersion);
+    if(typeof saveBlob === "function"){
+      saveBlob(blob, filename);
+    } else {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    }
     if(typeof toast === "function") toast(`已导出 ${Object.keys(payload.entries).length} 项备份`);
   }catch(err){
     if(typeof toast === "function") toast("导出失败：" + (err && err.message ? err.message : "未知错误"));
@@ -187,6 +211,10 @@ function exportBackup(){
 
 function importBackupFile(file){
   if(!file) return;
+  if(typeof file.size === "number" && file.size > BACKUP_MAX_BYTES * 2){
+    if(typeof toast === "function") toast("导入失败：备份文件体积超限");
+    return;
+  }
   const reader = new FileReader();
   reader.onload = () => {
     const parsed = parseBackup(String(reader.result || ""));
@@ -194,9 +222,17 @@ function importBackupFile(file){
       if(typeof toast === "function") toast("导入失败：" + parsed.reason);
       return;
     }
+    if(!parsed.count){
+      if(typeof toast === "function") toast("导入失败：备份里没有可恢复的有效条目");
+      return;
+    }
     const when = parsed.exportedAt ? parsed.exportedAt.slice(0, 10) : "未知日期";
     const ok = confirm(`导入 ${parsed.count} 项数据（导出于 ${when}${parsed.appVersion ? "，版本 " + parsed.appVersion : ""}）？\n\n当前设置与进行台会被整体覆盖。`);
     if(!ok) return;
+    if(typeof store !== "undefined" && typeof store.suspendSessionSave === "function"){
+      store.suspendSessionSave();
+    }
+    clearBackupData();
     const n = applyBackup(parsed.entries);
     if(typeof toast === "function") toast(`已导入 ${n} 项，正在重新载入…`);
     setTimeout(() => location.reload(), 600);
@@ -210,23 +246,26 @@ function importBackupFile(file){
 function resetAllData(){
   const ok = confirm("恢复出厂设置会清空本机的音阶选择、进行台、主题和全部偏好。\n\n建议先「导出备份」。确定继续？");
   if(!ok) return;
+  if(typeof store !== "undefined" && typeof store.suspendSessionSave === "function"){
+    store.suspendSessionSave();
+  }
   const n = clearBackupData();
   if(typeof toast === "function") toast(`已清空 ${n} 项，正在重新载入…`);
   setTimeout(() => location.reload(), 600);
 }
 
 function bindData(){
-  const exp = $("#dataExport");
+  const exp = $("#dataExport") || $("#btnExpData");
   if(exp) exp.onclick = exportBackup;
-  const inp = $("#dataImport");
-  const file = $("#dataFile");
+  const inp = $("#dataImport") || $("#btnImpData");
+  const file = $("#dataFile") || $("#impFile");
   if(inp && file) inp.onclick = () => file.click();
   if(file) file.onchange = () => {
     const f = file.files && file.files[0];
     importBackupFile(f);
     file.value = "";
   };
-  const rst = $("#dataReset");
+  const rst = $("#dataReset") || $("#btnResetData");
   if(rst) rst.onclick = resetAllData;
   refreshDataPanel();
 }
