@@ -28,7 +28,8 @@ function loadRuntime() {
   const factory = new Function(
     "state",
     code +
-      "\nreturn {METERS,meterOf,TIMBRES,setTimbre,getTimbre,setReverbMix,getReverbMix,audio,toneAt,stopVoices," +
+      "\nreturn {METERS,meterOf,TIMBRES,setTimbre,getTimbre,setEnvAttack,getEnvAttack,setEnvRelease,getEnvRelease," +
+      "setReverbMix,getReverbMix,audio,toneAt,stopVoices," +
       "liveNoteOn,liveNoteOff,setSustainPedal,getSustainPedal,setPitchBend,getPitchBend," +
       "allLiveNotesOff,getActiveLiveMidis,playMetronomeClick,meterSpecForPlayer," +
       "createLookaheadPlayer,WebMidiBridge};"
@@ -319,7 +320,14 @@ test("实时弹奏：liveNoteOn/Off、踩踏板延音保持、抬踏板仅释放
     const v60 = rt.liveNoteOn(60, 0.8);
     const v64 = rt.liveNoteOn(64, 0.9);
     assert.deepEqual(rt.getActiveLiveMidis(), [60, 64]);
-    assert.deepEqual(v60.g.gain.ops[0], ["set", 0.0001, 1.0], "实时声部建节点必须从 0.0001 起步防爆音");
+    assert.deepEqual(v60.g.gain.ops[0], ["set", 0, 1.0], "实时声部建节点必须从 0 起步防相位归零爆音");
+
+    // grand 击弦瞬态噪声源 onended 只能断开噪声自身子链，绝不得提前清理主声部
+    assert.ok(v60.extraSources && v60.extraSources.length === 1);
+    assert.equal(typeof v60.extraSources[0].onended, "function");
+    v60.extraSources[0].onended();
+    assert.equal(v60.cleaned, false, "noiseSrc.onended 绝不可提前清理主声部");
+    assert.equal(v60.oscs[0].disconnected, false, "noiseSrc.onended 绝不可断开主振荡器");
 
     // 2. 踩住踏板时松开 C4，继续按住 E4：两者都应继续发声
     ctx.currentTime = 1.3;
@@ -328,11 +336,17 @@ test("实时弹奏：liveNoteOn/Off、踩踏板延音保持、抬踏板仅释放
     assert.equal(v60.oscs[0].stoppedAt, null, "被踏板维持的声部不得被提前停振");
     assert.equal(v60.sustained, true);
 
-    // 3. 抬起踏板：C4 平滑释放，仍按住的 E4 保持发声
+    // 3. 抬起踏板：C4 采用连续 setTargetAtTime + 归零线性尾平滑释放，并在归零后 >= 25ms 才 stop
     ctx.currentTime = 1.6;
     assert.equal(rt.setSustainPedal(false), false);
     assert.deepEqual(rt.getActiveLiveMidis(), [64], "抬踏板应只释放已松开的键，保留手指按住的 E4");
-    assert.ok(v60.oscs[0].stoppedAt > 1.6 + 0.015, "C4 抬踏板释放应有平滑斜坡防爆音");
+    assert.ok(v60.g.gain.ops.some(op => op[0] === "target" && op[1] === 0),
+      "Chromium 环境释放应使用无跳变 setTargetAtTime(0, now, tau)");
+    const v60LastOp = v60.g.gain.ops[v60.g.gain.ops.length - 1];
+    assert.equal(v60LastOp[0], "lin");
+    assert.equal(v60LastOp[1], 0, "C4 抬踏板释放尾段必须严格归零至 0.0");
+    assert.ok(v60.oscs[0].stoppedAt >= v60LastOp[2] + 0.025 - 1e-9, "C4 振荡器必须晚于归零 >= 25ms 才 stop");
+    assert.ok(v60.oscs[0].stoppedAt > 1.6 + 0.30, "grand 抬踏板应具备自然乐器 Release 尾音时长");
     assert.equal(v64.oscs[0].stoppedAt, null, "手指仍按住的 E4 不应被抬踏板中断");
 
     // onended 断开 C4 的全部节点（含击弦瞬态节点）
@@ -345,7 +359,7 @@ test("实时弹奏：liveNoteOn/Off、踩踏板延音保持、抬踏板仅释放
     ctx.currentTime = 1.8;
     const v64New = rt.liveNoteOn(64, 0.85);
     assert.notEqual(v64New, v64);
-    assert.ok(v64.oscs[0].stoppedAt > 1.8 + 0.015, "同音重击旧声部应平滑切尾");
+    assert.ok(v64.oscs[0].stoppedAt > 1.8 + 0.08, "同音重击旧声部应平滑切尾并在归零后停振");
     assert.ok(v64.g.gain.ops.some(op => op[0] === "hold"), "同音重击切尾应锁存当前采样点防爆音");
     assert.deepEqual(rt.getActiveLiveMidis(), [64]);
 
@@ -381,21 +395,57 @@ test("实时弹奏：32 声复音窃取与无 detune 环境的频率回退", () 
     rt.setTimbre("sine");
     const ctx = rt.audio();
 
-    // 连按 38 个不同 MIDI 音符：活跃声部不得超过 32
+    // 连按 38 个不同 MIDI 音符：活跃声部不得超过 32，且被窃取旧声部平滑淡出而非瞬时硬断开
     const voices = [];
     for (let i = 0; i < 38; i++) {
       ctx.currentTime = 1.0 + i * 0.01;
       voices.push(rt.liveNoteOn(36 + i, 0.8));
     }
     assert.ok(rt.getActiveLiveMidis().length <= 32, "实时复音上限应严格不超过 32 声");
-    assert.ok(voices[0].cleaned, "最早的声部应被窃取并清理断开");
+    assert.equal(voices[0].releasing, true, "最早的声部应进入平滑淡出窃取态而非硬切");
+    assert.ok(voices[0].oscs[0].stoppedAt > 1.32 + 0.045, "被窃取声部应完成抗爆音淡出再停振");
+    voices[0].oscs[0].onended();
+    assert.equal(voices[0].cleaned, true, "被窃取声部在 onended 后应断开全部节点");
+
+    // 快速 10 音琶音连弹连松：尾音绝不得在第 5 音释放中途被硬断开
+    rt.allLiveNotesOff();
+    const arpVoices = [];
+    for (let i = 0; i < 10; i++) {
+      ctx.currentTime = 2.0 + i * 0.04;
+      const v = rt.liveNoteOn(60 + i, 0.8);
+      if (i === 5) {
+        assert.equal(arpVoices[0].v.cleaned, false, "第 5 音触发时第 1 音仍在自然 Release 中，绝不得被提前硬断开");
+      }
+      ctx.currentTime = 2.0 + i * 0.04 + 0.02;
+      const offTime = ctx.currentTime;
+      rt.liveNoteOff(60 + i);
+      arpVoices.push({ v, offTime });
+    }
+    assert.ok(arpVoices.every(({ v, offTime }) => v.oscs[0].stoppedAt >= offTime + 0.20 + 0.015 + 0.025 - 1e-6),
+      "10 音快速琶音尾音必须全部保留完整自然 Release 并在归零后 >= 25ms 停振");
+
+    // 手动调节 Release / Attack 在实时弹奏中生效
+    rt.setEnvAttack(60);
+    rt.setEnvRelease(900);
+    ctx.currentTime = 3.0;
+    const vCustom = rt.liveNoteOn(60, 0.85);
+    const vCustomAtt = vCustom.g.gain.ops.find(op => op[0] === "lin");
+    assert.ok(Math.abs((vCustomAtt[2] - vCustom.start) - 0.060) < 1e-6, "liveNoteOn 应按 setEnvAttack(60) 起音");
+    ctx.currentTime = 3.2;
+    rt.liveNoteOff(60);
+    const vCustomZero = vCustom.g.gain.ops[vCustom.g.gain.ops.length - 1];
+    assert.equal(vCustomZero[1], 0);
+    assert.ok(vCustomZero[2] - 3.2 > 0.55, "liveNoteOff 应按 setEnvRelease(900) 延展释音");
+    assert.ok(vCustom.oscs[0].stoppedAt >= vCustomZero[2] + 0.025 - 1e-9, "liveNoteOff 应晚于归零 >= 25ms 才停振");
 
     // 无 detune 属性时弯音自动回退改 frequency
-    const lastVoice = voices[voices.length - 1];
-    const baseFreq = lastVoice.oscs[0].frequency.value;
+    rt.setEnvAttack(15);
+    rt.setEnvRelease(320);
+    const vBend = rt.liveNoteOn(64, 0.8);
+    const baseFreq = vBend.oscs[0].frequency.value;
     rt.setPitchBend(2);
     const expected = baseFreq * Math.pow(2, 2 / 12);
-    assert.ok(Math.abs(lastVoice.oscs[0].frequency.value - expected) < 1e-6,
+    assert.ok(Math.abs(vBend.oscs[0].frequency.value - expected) < 1e-6,
       "缺少 detune 时弯音应平滑回退至 frequency 调整");
     rt.allLiveNotesOff();
   } finally {
@@ -435,6 +485,7 @@ test("节拍器与拍号重音：支持 4/4, 3/4, 2/4, 6/8, 12/8, 5/4, 7/8 强�
     const sub = rt.playMetronomeClick(1.5, 1);
     const weak = rt.playMetronomeClick(1.8, 0);
     assert.ok(strong.freq > sub.freq && sub.freq > weak.freq, "强拍 > 次强拍 > 弱拍 频率区分清晰");
+    assert.ok(weak.stopAt >= weak.zeroEnd + 0.025 - 1e-9, "节拍器脉冲必须严格归零后再延迟 >= 25ms 停振");
 
     const clickOsc = created.oscs[created.oscs.length - 1];
     assert.equal(typeof clickOsc.onended, "function");

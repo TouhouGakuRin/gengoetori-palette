@@ -23,6 +23,8 @@ const PERSIST_KEY = {
   // v2.0 新增持久化键
   instView: "mlab-inst",
   reverb: "mlab-reverb",
+  attackMs: "mlab-attack",
+  releaseMs: "mlab-release",
   libCollapsed: "mlab-lib-col",
   stageSpan: "mlab-stage-span",
   stageGuide: "mlab-stage-guide",
@@ -44,13 +46,13 @@ const SESSION_KEYS = ["A", "tone", "B", "chord", "pentaChord", "b4", "b7"];
 
 const PERSIST_TYPE = {
   oct: "int", a4: "num", inv: "int", drone: "bool",
-  reverb: "num", libCollapsed: "bool",
+  reverb: "num", attackMs: "int", releaseMs: "int", libCollapsed: "bool",
   stageSpan: "int", stageGuide: "bool", stageKeys: "bool", quizFixedTonic: "bool",
   tone: "int", chord: "int", b4: "int", b7: "int",
 };
 const PERSIST_RANGE = {
   oct: [-2, 2], a4: [400, 480], inv: [0, 3],
-  reverb: [0, 0.6],
+  reverb: [0, 0.6], attackMs: [5, 250], releaseMs: [60, 2000],
   tone: [0, 11], chord: [0, 11],
 };
 const PERSIST_ENUM = {

@@ -34,6 +34,14 @@ const TUNING_OPTS = [{ id: "et", cn: "平均律" }, { id: "just", cn: "纯律" }
 const A4_PRESETS = [432, 440, 442, 444];
 const REVERB_KEY = "mlab-reverb";
 const REVERB_DEFAULT = 0.2;
+const ATTACK_KEY = "mlab-attack";
+const ATTACK_MIN = 5;
+const ATTACK_MAX = 250;
+const ATTACK_DEFAULT = 15;
+const RELEASE_KEY = "mlab-release";
+const RELEASE_MIN = 60;
+const RELEASE_MAX = 2000;
+const RELEASE_DEFAULT = 320;
 
 function normalizeTheme(t){
   return THEME_IDS.indexOf(t) >= 0 ? t : "dark";
@@ -87,6 +95,80 @@ function applyReverbMix(mix){
   if(revEl && document.activeElement !== revEl) revEl.value = pct;
   const ptqEl = typeof $ === "function" ? $("#ptqReverb") : null;
   if(ptqEl && document.activeElement !== ptqEl) ptqEl.value = pct;
+  return clamped;
+}
+
+function clampAttackMs(v){
+  const n = Math.round(Number(v));
+  if(!isFinite(n)) return ATTACK_DEFAULT;
+  return Math.max(ATTACK_MIN, Math.min(ATTACK_MAX, n));
+}
+
+function clampReleaseMs(v){
+  const n = Math.round(Number(v));
+  if(!isFinite(n)) return RELEASE_DEFAULT;
+  return Math.max(RELEASE_MIN, Math.min(RELEASE_MAX, n));
+}
+
+function curAttackMs(){
+  if(typeof state !== "undefined" && typeof state.attackMs === "number" && isFinite(state.attackMs)){
+    return clampAttackMs(state.attackMs);
+  }
+  try{
+    const raw = localStorage.getItem(ATTACK_KEY);
+    if(raw !== null && raw !== ""){
+      const v = parseFloat(raw);
+      if(isFinite(v)) return clampAttackMs(v);
+    }
+  }catch(_){}
+  if(typeof getEnvAttack === "function") return clampAttackMs(getEnvAttack());
+  return ATTACK_DEFAULT;
+}
+
+function curReleaseMs(){
+  if(typeof state !== "undefined" && typeof state.releaseMs === "number" && isFinite(state.releaseMs)){
+    return clampReleaseMs(state.releaseMs);
+  }
+  try{
+    const raw = localStorage.getItem(RELEASE_KEY);
+    if(raw !== null && raw !== ""){
+      const v = parseFloat(raw);
+      if(isFinite(v)) return clampReleaseMs(v);
+    }
+  }catch(_){}
+  if(typeof getEnvRelease === "function") return clampReleaseMs(getEnvRelease());
+  return RELEASE_DEFAULT;
+}
+
+function applyAttackMs(ms){
+  const clamped = clampAttackMs(ms);
+  if(typeof store !== "undefined" && typeof store.set === "function"){
+    store.set("attackMs", clamped);
+  }
+  if(typeof state !== "undefined") state.attackMs = clamped;
+  try{ localStorage.setItem(ATTACK_KEY, String(clamped)); }catch(_){}
+  if(typeof setEnvAttack === "function") setEnvAttack(clamped);
+  const str = String(clamped);
+  const setEl = typeof $ === "function" ? $("#setAttack") : null;
+  if(setEl && document.activeElement !== setEl) setEl.value = str;
+  const ptqEl = typeof $ === "function" ? $("#ptqAttack") : null;
+  if(ptqEl && document.activeElement !== ptqEl) ptqEl.value = str;
+  return clamped;
+}
+
+function applyReleaseMs(ms){
+  const clamped = clampReleaseMs(ms);
+  if(typeof store !== "undefined" && typeof store.set === "function"){
+    store.set("releaseMs", clamped);
+  }
+  if(typeof state !== "undefined") state.releaseMs = clamped;
+  try{ localStorage.setItem(RELEASE_KEY, String(clamped)); }catch(_){}
+  if(typeof setEnvRelease === "function") setEnvRelease(clamped);
+  const str = String(clamped);
+  const setEl = typeof $ === "function" ? $("#setRelease") : null;
+  if(setEl && document.activeElement !== setEl) setEl.value = str;
+  const ptqEl = typeof $ === "function" ? $("#ptqRelease") : null;
+  if(ptqEl && document.activeElement !== ptqEl) ptqEl.value = str;
   return clamped;
 }
 
@@ -171,6 +253,72 @@ function renderSettings(){
           fineStep: 1,
           defaultVal: 20,
           onChange: pct => applyReverbMix(pct / 100),
+        });
+      }
+    }
+  }
+
+  const atk = $("#setAttack");
+  if(atk){
+    if(document.activeElement !== atk) atk.value = String(curAttackMs());
+    if(!atk._atkBound){
+      atk._atkBound = true;
+      const commitAtk = raw => {
+        const s = String(raw == null ? "" : raw).trim();
+        if(!s || !isFinite(+s)){
+          atk.value = String(curAttackMs());
+          return;
+        }
+        const v = applyAttackMs(+s);
+        atk.value = String(v);
+      };
+      atk.oninput = () => {
+        const s = String(atk.value || "").trim();
+        if(!s || !isFinite(+s)) return;
+        applyAttackMs(+s);
+      };
+      atk.onchange = () => commitAtk(atk.value);
+      if(typeof bindScrubNumber === "function" && typeof atk.addEventListener === "function"){
+        bindScrubNumber(atk, {
+          min: ATTACK_MIN,
+          max: ATTACK_MAX,
+          step: 1,
+          fineStep: 1,
+          defaultVal: ATTACK_DEFAULT,
+          onChange: v => applyAttackMs(v),
+        });
+      }
+    }
+  }
+
+  const rel = $("#setRelease");
+  if(rel){
+    if(document.activeElement !== rel) rel.value = String(curReleaseMs());
+    if(!rel._relBound){
+      rel._relBound = true;
+      const commitRel = raw => {
+        const s = String(raw == null ? "" : raw).trim();
+        if(!s || !isFinite(+s)){
+          rel.value = String(curReleaseMs());
+          return;
+        }
+        const v = applyReleaseMs(+s);
+        rel.value = String(v);
+      };
+      rel.oninput = () => {
+        const s = String(rel.value || "").trim();
+        if(!s || !isFinite(+s)) return;
+        applyReleaseMs(+s);
+      };
+      rel.onchange = () => commitRel(rel.value);
+      if(typeof bindScrubNumber === "function" && typeof rel.addEventListener === "function"){
+        bindScrubNumber(rel, {
+          min: RELEASE_MIN,
+          max: RELEASE_MAX,
+          step: 10,
+          fineStep: 5,
+          defaultVal: RELEASE_DEFAULT,
+          onChange: v => applyReleaseMs(v),
         });
       }
     }
@@ -278,7 +426,11 @@ function openSettings(){
 }
 
 function resetSettings(){
-  const dflt = { a4: 440, timbre: "tri", tuning: "et", drone: false, theme: "dark", accent: "cobalt", reverb: REVERB_DEFAULT };
+  const dflt = {
+    a4: 440, timbre: "tri", tuning: "et", drone: false,
+    theme: "dark", accent: "cobalt", reverb: REVERB_DEFAULT,
+    attackMs: ATTACK_DEFAULT, releaseMs: RELEASE_DEFAULT,
+  };
   for(const k in dflt){
     store.set(k, dflt[k]);
     if(state[k] !== dflt[k]) state[k] = dflt[k];
@@ -286,6 +438,8 @@ function resetSettings(){
   setTimbre("tri");
   setTuning("et", tonicObj().pc);
   applyReverbMix(REVERB_DEFAULT);
+  applyAttackMs(ATTACK_DEFAULT);
+  applyReleaseMs(RELEASE_DEFAULT);
   droneOff();
   applySkin();
   renderAll();
@@ -303,6 +457,8 @@ function bindSettings(){
   if(pv) pv.onclick = previewTimbre;
   if(typeof bindData === "function") bindData();
   applyReverbMix(curReverbMix());
+  applyAttackMs(curAttackMs());
+  applyReleaseMs(curReleaseMs());
   applySkin();
 }
 

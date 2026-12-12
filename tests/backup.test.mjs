@@ -144,6 +144,8 @@ test("v2.0 全部新增 mlab-* 键导出、清洗与安全恢复往返", () => {
   const v2Keys = {
     "mlab-inst": "guitar",
     "mlab-reverb": "0.35",
+    "mlab-attack": "28",
+    "mlab-release": "480",
     "mlab-lib-col": "1",
     "mlab-stage-span": "88",
     "mlab-stage-guide": "1",
@@ -169,12 +171,14 @@ test("v2.0 全部新增 mlab-* 键导出、清洗与安全恢复往返", () => {
     assert.equal(ls.getItem(k), v, `${k} 应原样恢复`);
   }
 
-  // 畸形/注入 mlab-quiz-stats 应被安全清洗为非负整数统计
+  // 畸形/注入 mlab-quiz-stats 与越界 mlab-attack/mlab-release 应被安全清洗
   const dirty = JSON.stringify({
     format: api.BACKUP_FORMAT,
     version: 1,
     entries: {
       "mlab-quiz-stats": JSON.stringify({ correct: 99, total: 10, streak: -3, bestStreak: 2, xss: "<img src=x>" }),
+      "mlab-attack": "999",
+      "mlab-release": "bad-num",
     },
   });
   const cleaned = api.parseBackup(dirty);
@@ -182,4 +186,6 @@ test("v2.0 全部新增 mlab-* 键导出、清洗与安全恢复往返", () => {
   assert.deepEqual(JSON.parse(cleaned.entries["mlab-quiz-stats"]), {
     correct: 10, total: 10, streak: 0, bestStreak: 2,
   });
+  assert.equal(cleaned.entries["mlab-attack"], "250");
+  assert.equal(cleaned.entries["mlab-release"], "320");
 });

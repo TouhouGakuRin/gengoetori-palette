@@ -329,3 +329,97 @@ test("05-store + 51-ui-settings 合并作用域零重名冲突，syncThemeBtn �
     assert.ok(btnTheme.innerHTML.includes(`data-ico="${icoName}"`), `主题 ${themeId} 应使用 ${icoName} 图标`);
   }
 });
+
+test("设置面板 Attack/Release：#setAttack/#setRelease 双向同步 #ptqAttack/#ptqRelease、store 与引擎包络", () => {
+  LS.clear();
+  const settingsCode = readFileSync(join(jsDir, "51-ui-settings.js"), "utf8");
+  const setAtk = { value: "15", oninput: null, onchange: null, addEventListener(){} };
+  const setRel = { value: "320", oninput: null, onchange: null, addEventListener(){} };
+  const ptqAtk = { value: "15" };
+  const ptqRel = { value: "320" };
+  const els = {
+    "#setAttack": setAtk,
+    "#setRelease": setRel,
+    "#ptqAttack": ptqAtk,
+    "#ptqRelease": ptqRel,
+  };
+  const scrubCalls = [];
+  let envAtk = 15;
+  let envRel = 320;
+  const state = {
+    a4: 440, timbre: "tri", tuning: "et", drone: false,
+    theme: "dark", accent: "cobalt", reverb: 0.2,
+    attackMs: 15, releaseMs: 320,
+  };
+  const storeCalls = [];
+  const storeStub = {
+    set(k, v){ state[k] = v; storeCalls.push([k, v]); return v; },
+    get(k){ return state[k]; },
+  };
+
+  const api = new Function(
+    "$", "document", "localStorage", "state", "store",
+    "timbreName", "timbreOf", "setTimbre", "setTuning",
+    "setReverbMix", "getReverbMix", "setEnvAttack", "getEnvAttack", "setEnvRelease", "getEnvRelease",
+    "bindScrubNumber", "droneOn", "droneOff", "tonicObj", "renderAll", "uiRegister", "refreshDataPanel",
+    settingsCode + "\nreturn { renderSettings, resetSettings };"
+  )(
+    sel => els[sel] || null,
+    { documentElement: { dataset: {} }, activeElement: null, querySelector: () => null },
+    localStorageStub,
+    state, storeStub,
+    k => k, () => ({ hint: "" }), () => {}, () => {},
+    () => 0.2, () => 0.2,
+    v => { envAtk = v; return v; }, () => envAtk,
+    v => { envRel = v; return v; }, () => envRel,
+    (el, opts) => { scrubCalls.push({ el, opts }); },
+    () => {}, () => {}, () => ({ pc: 0 }), () => {}, () => {}, () => {}
+  );
+
+  api.renderSettings();
+  assert.equal(setAtk.value, "15");
+  assert.equal(setRel.value, "320");
+  assert.equal(scrubCalls.length, 2, "#setAttack 与 #setRelease 应接入 bindScrubNumber");
+  assert.equal(scrubCalls[0].opts.min, 5);
+  assert.equal(scrubCalls[0].opts.max, 250);
+  assert.equal(scrubCalls[0].opts.step, 1);
+  assert.equal(scrubCalls[0].opts.defaultVal, 15);
+  assert.equal(scrubCalls[1].opts.min, 60);
+  assert.equal(scrubCalls[1].opts.max, 2000);
+  assert.equal(scrubCalls[1].opts.step, 10);
+  assert.equal(scrubCalls[1].opts.defaultVal, 320);
+
+  // 正常修改 + 同步 #ptqAttack/#ptqRelease + store + localStorage + audio engine
+  setAtk.value = "42";
+  setAtk.onchange();
+  assert.equal(envAtk, 42);
+  assert.equal(state.attackMs, 42);
+  assert.equal(ptqAtk.value, "42");
+  assert.equal(LS.get("mlab-attack"), "42");
+  assert.ok(storeCalls.some(([k, v]) => k === "attackMs" && v === 42));
+
+  setRel.value = "680";
+  setRel.onchange();
+  assert.equal(envRel, 680);
+  assert.equal(state.releaseMs, 680);
+  assert.equal(ptqRel.value, "680");
+  assert.equal(LS.get("mlab-release"), "680");
+  assert.ok(storeCalls.some(([k, v]) => k === "releaseMs" && v === 680));
+
+  // 越界钳制
+  setAtk.value = "999";
+  setAtk.onchange();
+  assert.equal(envAtk, 250);
+  assert.equal(setAtk.value, "250");
+  setRel.value = "10";
+  setRel.onchange();
+  assert.equal(envRel, 60);
+  assert.equal(setRel.value, "60");
+
+  // 恢复默认
+  api.resetSettings();
+  assert.equal(envAtk, 15);
+  assert.equal(envRel, 320);
+  assert.equal(ptqAtk.value, "15");
+  assert.equal(ptqRel.value, "320");
+});

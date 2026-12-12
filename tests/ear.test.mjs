@@ -29,6 +29,7 @@ function load() {
     code +
       "\nreturn {MODES,TONICS,charNotes,isMinorRef,REF_MAJOR,REF_MINOR,justFreq,justCents,JUST_RATIO," +
       "freqOf,planScale,planChord,createStore,PERSIST_TYPE,TIMBRES,setTimbre,getTimbre,timbreOf," +
+      "setEnvAttack,getEnvAttack,setEnvRelease,getEnvRelease," +
       "setReverbMix,getReverbMix,audio,toneAt,playEvents,stopVoices,droneOn,droneOff,droneIsOn};"
   );
   return factory(stateStub);
@@ -234,30 +235,35 @@ test("WebAudio：完整 ADSR 延音段（启用 release）、Compressor 限幅�
     assert.equal(created.comps.length, 1, "AUDIO_MASTER 应经过 DynamicsCompressorNode 限幅");
     assert.equal(created.gains[0].connected[0], created.comps[0]);
 
-    // 长音（2.5s）：验证建节点即设 0.0001，且有 sustainEnd 锚点（延音到 end - release）
-    engine.toneAt(60, 0.5, 2.5, 0.9, 440);
+    // 长音（2.5s）：验证建节点严格归零 0、延音到 gateEnd，且 Release 自然延伸在 gateEnd 之后并归零后才停振
+    const vOrgan = engine.toneAt(60, 0.5, 2.5, 0.9, 440);
     const envGain = created.gains[1]; // [0] 是 AUDIO_MASTER，[1] 是该音符包络增益
-    assert.deepEqual(envGain.gain.ops[0], ["set", 0.0001, 1.0], "建节点必须立刻在 now 设 0.0001 防止 gain=1 窗口");
+    assert.deepEqual(envGain.gain.ops[0], ["set", 0, 1.0], "建节点必须立刻在 now 严格归零 0 防止起音/抢断爆音");
     const setOps = envGain.gain.ops.filter(op => op[0] === "set");
     assert.ok(setOps.length >= 3, "完整 ADSR 应在 now、start 与 sustainEnd 设锚点，保留管风琴延音段");
     const sustainOp = setOps[setOps.length - 1];
-    const finalExp = envGain.gain.ops[envGain.gain.ops.length - 1];
-    assert.ok(Math.abs((finalExp[2] - sustainOp[2]) - engine.TIMBRES.organ.release) < 1e-6,
-      "release 时段应精确等于 TIMBRES.organ.release");
+    const expOps = envGain.gain.ops.filter(op => op[0] === "exp");
+    const finalExp = expOps[expOps.length - 1];
+    const finalOp = envGain.gain.ops[envGain.gain.ops.length - 1];
+    assert.ok(finalExp[2] > sustainOp[2] + 0.10, "release 必须作为自然尾音延伸在 gateEnd (sustainEnd) 之后");
+    assert.equal(finalOp[0], "lin", "release 尾段必须以线性斜坡严格归零");
+    assert.equal(finalOp[1], 0, "release 尾段终点增益必须严格为 0.0");
+    assert.ok(vOrgan.oscs[0].stoppedAt >= finalOp[2] + 0.025 - 1e-9, "振荡器必须晚于增益归零至少 25ms 才 stop");
 
     // 抢断未起音的未来音符：零增益瞬停且立即 disconnect，不留 1.0 爆音
     engine.stopVoices(0);
     assert.ok(envGain.disconnected, "未起音未来音符被 stopVoices 后应立即 disconnect");
     assert.equal(created.oscs[0].stoppedAt, 1.0, "未起音未来音符应在 now 瞬停");
 
-    // 抢断已起音音符：使用 cancelAndHoldAtTime 且强制 >= 15ms 抗爆音淡出
+    // 抢断已起音音符：使用 cancelAndHoldAtTime 且强制 >= 45ms 抗爆音淡出 + 严格归零后停振
     engine.toneAt(64, 0, 1.0, 0.9, 440);
     ctx.currentTime = 1.2;
     const activeGain = created.gains.find(g => !g.disconnected && g !== created.gains[0] && g.gain.ops.length > 0);
     engine.stopVoices(0);
     assert.ok(activeGain.gain.ops.some(op => op[0] === "hold"), "已起音音符停止应调用 cancelAndHoldAtTime");
     const fadeOp = activeGain.gain.ops[activeGain.gain.ops.length - 1];
-    assert.ok(fadeOp[2] - 1.2 >= 0.015 - 1e-9, "stopVoices(0) 须强制 >= 15ms 抗爆音斜坡");
+    assert.equal(fadeOp[1], 0, "stopVoices 尾段必须严格归零至 0.0");
+    assert.ok(fadeOp[2] - 1.2 >= 0.045 - 1e-9, "stopVoices(0) 须强制 >= 45ms 抗爆音斜坡");
 
     // onended 回调自动 disconnect 整组节点
     const oscStart = created.oscs.length;
@@ -273,13 +279,14 @@ test("WebAudio：完整 ADSR 延音段（启用 release）、Compressor 限幅�
     assert.ok(created.disconnected > beforeDisc || created.oscs.some(o => o.stoppedAt && o.stoppedAt < 2.0),
       "超过 32 声复音上限应窃取旧音符");
 
-    // droneOn / droneOff：使用 o.stop(t + 0.48) 且 onended 断开，不依赖 setTimeout
+    // droneOn / droneOff：平滑归零并在归零后 >= 25ms 停振，onended 断开，不依赖 setTimeout
     engine.droneOn(0, 440);
     assert.equal(engine.droneIsOn(), true);
     const droneOsc = created.oscs[created.oscs.length - 4];
     engine.droneOff();
     assert.equal(engine.droneIsOn(), false);
-    assert.ok(Math.abs(droneOsc.stoppedAt - (ctx.currentTime + 0.48)) < 1e-6, "droneOff 应按 WebAudio 时钟停振");
+    assert.ok(droneOsc.stoppedAt >= ctx.currentTime + 0.45 + 0.015 + 0.025 - 1e-6,
+      "droneOff 应在完整 0.45s 释音 + 归零尾 + 25ms 保护后才按 WebAudio 时钟停振");
     droneOsc.onended();
     assert.ok(droneOsc.disconnected, "droneOff 结束后应 disconnect 全部节点");
   } finally {
@@ -413,6 +420,54 @@ test("音色表扩展：保留 5 种旧 ID 兼容，新增 grand / harpsi / pad 
     const loudFilter = created.filters[created.filters.length - 1];
     assert.ok(loudFilter.frequency.value > softFilter.frequency.value,
       "grand 强击低通截止频率应显著高于弱击");
+  } finally {
+    globalThis.window = prevWin;
+  }
+});
+
+test("手动可调 Attack / Release：范围钳制、全 8 音色延伸 Release 与归零后延迟 >= 25ms 停振", () => {
+  const { MockAudioContext } = createMockAudioEnv();
+  const prevWin = globalThis.window;
+  globalThis.window = { AudioContext: MockAudioContext };
+  try {
+    const engine = load();
+    // 默认值与边界钳制
+    assert.equal(engine.getEnvAttack(), 15);
+    assert.equal(engine.getEnvRelease(), 320);
+    assert.equal(engine.setEnvAttack(1), 5, "Attack 下限应钳制为 5ms");
+    assert.equal(engine.setEnvAttack(999), 250, "Attack 上限应钳制为 250ms");
+    assert.equal(engine.setEnvAttack("bad"), 250, "非法 Attack 应保持原值");
+    assert.equal(engine.setEnvAttack(15), 15);
+
+    assert.equal(engine.setEnvRelease(10), 60, "Release 下限应钳制为 60ms");
+    assert.equal(engine.setEnvRelease(5000), 2000, "Release 上限应钳制为 2000ms");
+    assert.equal(engine.setEnvRelease(NaN), 2000, "非法 Release 应保持原值");
+    assert.equal(engine.setEnvRelease(320), 320);
+
+    // 全部 8 种音色：toneAt 严格从 0 起步，Release 延伸在 gateEnd 之后，并归零后 >= 25ms 才 stop
+    for (const id of ["grand", "piano", "ep", "harpsi", "tri", "organ", "pad", "sine"]) {
+      engine.setTimbre(id);
+      const v = engine.toneAt(60, 0, 0.34, 0.9, 440);
+      assert.ok(v, `${id} 应正常创建声部`);
+      const ops = v.g.gain.ops;
+      assert.equal(ops[0][0], "set");
+      assert.equal(ops[0][1], 0, `${id} 增益起点必须严格为 0`);
+      const lastOp = ops[ops.length - 1];
+      assert.equal(lastOp[0], "lin", `${id} 必须包含末尾线性归零斜坡`);
+      assert.equal(lastOp[1], 0, `${id} 末尾线性斜坡目标必须为 0.0`);
+      assert.ok(v.relEnd > v.gateEnd + 0.05, `${id} Release 必须延伸在 gateEnd (t + dur) 之后`);
+      assert.ok(v.oscs.every(o => o.stoppedAt >= lastOp[2] + 0.025 - 1e-9),
+        `${id} 所有振荡器必须晚于增益归零 >= 25ms 才 stop`);
+    }
+
+    // 调整 Attack / Release 数值后，包络起音与释音时长实时跟随变化
+    engine.setTimbre("grand");
+    engine.setEnvAttack(80);
+    engine.setEnvRelease(1000);
+    const vLong = engine.toneAt(60, 0, 0.4, 0.9, 440);
+    const firstLin = vLong.g.gain.ops.find(op => op[0] === "lin");
+    assert.ok(Math.abs((firstLin[2] - vLong.start) - 0.080) < 1e-6, "设置 Attack 80ms 应精确延长起音时间");
+    assert.ok((vLong.relEnd - vLong.gateEnd) > 0.9, "设置 Release 1000ms 应显著延长尾音释音");
   } finally {
     globalThis.window = prevWin;
   }

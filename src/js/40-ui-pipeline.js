@@ -10,7 +10,7 @@ const store = createStore({
   tone: 0, A: "ion", B: "dor", theme: "dark", chord: 0,
   voicing: "7", oct: 0, a4: 440, inv: 0, spread: "close",
   tuning: "et", drone: false, timbre: "tri", accent: "cobalt",
-  instView: "piano", reverb: 0.2, libCollapsed: false,
+  instView: "piano", reverb: 0.2, attackMs: 15, releaseMs: 320, libCollapsed: false,
   stageSpan: 61, stageGuide: true, stageKeys: true, quizFixedTonic: false,
 });
 const state = store.all();
@@ -73,6 +73,8 @@ function syncAudioState(){
   setTuning(state.tuning || "et", t.pc);
   if(typeof setTimbre === "function") setTimbre(state.timbre || "tri");
   if(typeof setReverbMix === "function") setReverbMix(state.reverb != null ? state.reverb : 0.2);
+  if(typeof setEnvAttack === "function") setEnvAttack(state.attackMs != null ? state.attackMs : 15);
+  if(typeof setEnvRelease === "function") setEnvRelease(state.releaseMs != null ? state.releaseMs : 320);
   if(typeof droneIsOn === "function"){
     const unbindDroneWake = () => {
       if(droneWakeFn && typeof document !== "undefined"){

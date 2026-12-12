@@ -973,16 +973,16 @@ body[data-view="stage"] .detail>#secStage{display:block}
   background:var(--ptq-chassis);color:#e7e4de;overflow:hidden;
 }
 .ptq-rack{
-  display:grid;grid-template-columns:minmax(220px,1fr) minmax(260px,auto) minmax(220px,1fr);
-  gap:12px;align-items:center;
-  min-height:64px;padding:9px 14px;
+  display:grid;grid-template-columns:minmax(0,1.25fr) minmax(230px,auto) minmax(0,1fr);
+  gap:10px;align-items:center;
+  min-height:64px;padding:8px 12px;
   background:var(--ptq-bezel);
   border-bottom:1px solid var(--ptq-line);
 }
 @media (max-width:1180px){
   .ptq-rack{grid-template-columns:1fr;gap:8px}
 }
-.ptq-zone{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ptq-zone{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .ptq-zone.right{justify-content:flex-end}
 @media (max-width:1180px){ .ptq-zone.right{justify-content:flex-start} }
 
@@ -993,18 +993,20 @@ body[data-view="stage"] .detail>#secStage{display:block}
 .ptq-stage button:hover{background:#2d3138;border-color:#444a53;color:#ffffff}
 .ptq-stage button.on{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent)}
 .ptq-stage button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
-.ptq-stage .scrub-wrap{background:var(--ptq-well);border-color:var(--ptq-line);color:#e7e4de}
-.ptq-stage select{border:1px solid var(--ptq-line);border-radius:6px;padding:4px 7px;font-size:12px;min-height:var(--ctl-h)}
+.ptq-stage .scrub-wrap{background:var(--ptq-well);border-color:var(--ptq-line);color:#e7e4de;padding:0 5px;gap:3px}
+.ptq-stage .scrub-num{width:38px;padding:2px;font-size:12px}
+.ptq-stage .seg button{padding:2px 7px}
+.ptq-stage select{border:1px solid var(--ptq-line);border-radius:6px;padding:3px 6px;font-size:12px;min-height:var(--ctl-h);max-width:118px}
 .ptq-oct{display:inline-flex;align-items:center;gap:3px;border:1px solid var(--ptq-line);border-radius:6px;padding:1px 3px;background:var(--ptq-well)}
 .ptq-oct button{min-height:22px;padding:1px 6px;border-color:transparent;background:transparent}
 .ptq-oct b{min-width:22px;text-align:center;font-size:12px;color:var(--accent);font-variant-numeric:tabular-nums}
 
 /* 中区凹槽 OLED 实时和弦识别 HUD */
 .ptq-hud{
-  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
   background:var(--ptq-well);border:1px solid var(--ptq-line);
   box-shadow:inset 0 2px 5px rgba(0,0,0,.55);
-  border-radius:7px;padding:6px 12px;min-width:250px;min-height:46px;
+  border-radius:7px;padding:6px 10px;min-width:230px;min-height:46px;
 }
 .ptq-hud-main{display:flex;align-items:baseline;gap:10px;min-width:0}
 .ptq-chord-sym{
@@ -1763,6 +1765,16 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
             <input class="scrub-num" id="ptqReverb" type="number" min="0" max="60" step="1" value="20">
             <span class="scrub-unit">%</span>
           </span>
+          <span class="scrub-wrap" title="起音时间 Attack（5–250ms，上下拖动调节）">
+            <span class="scrub-unit">起音</span>
+            <input class="scrub-num" id="ptqAttack" type="number" min="5" max="250" step="1" value="15" aria-label="起音时间 Attack">
+            <span class="scrub-unit">ms</span>
+          </span>
+          <span class="scrub-wrap" title="释音时间 Release（60–2000ms，上下拖动调节）">
+            <span class="scrub-unit">释音</span>
+            <input class="scrub-num" id="ptqRelease" type="number" min="60" max="2000" step="10" value="320" aria-label="释音时间 Release">
+            <span class="scrub-unit">ms</span>
+          </span>
           <div class="seg" id="ptqSpan" aria-label="琴键键幅">
             <button type="button" data-span="49">49键</button>
             <button type="button" class="on" data-span="61">61键</button>
@@ -2057,6 +2069,20 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
         <span class="scrub-wrap">
           <input class="scrub-num" id="setReverb" type="number" min="0" max="60" step="1" value="20" aria-label="房间混响干湿比">
           <span class="scrub-unit">%</span>
+        </span>
+      </div>
+      <div class="setrow">
+        <span class="setlab">起音 Attack</span>
+        <span class="scrub-wrap" title="起音时间（5–250ms，上下拖动微调）">
+          <input class="scrub-num" id="setAttack" type="number" min="5" max="250" step="1" value="15" aria-label="起音时间 Attack">
+          <span class="scrub-unit">ms</span>
+        </span>
+      </div>
+      <div class="setrow">
+        <span class="setlab">释音 Release</span>
+        <span class="scrub-wrap" title="释音时间（60–2000ms，上下拖动微调）">
+          <input class="scrub-num" id="setRelease" type="number" min="60" max="2000" step="10" value="320" aria-label="释音时间 Release">
+          <span class="scrub-unit">ms</span>
         </span>
       </div>
       <div class="setrow">

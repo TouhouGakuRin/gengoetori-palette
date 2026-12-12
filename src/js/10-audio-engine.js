@@ -115,7 +115,19 @@ let AUDIO_NOISE_BUF = null;
 let REVERB_MIX = 0.22;
 const REVERB_MAX = 0.6;
 const MAX_VOICES = 32;
-const STOP_MIN_FADE = 0.015;
+const STOP_MIN_FADE = 0.045;
+const STOP_DEFAULT_FADE = 0.12;
+const LIVE_STOP_MIN_FADE = 0.08;
+const ZERO_TAIL_SEC = 0.015;
+const STOP_GUARD_SEC = 0.028;
+const ENV_ATTACK_MIN_MS = 5;
+const ENV_ATTACK_MAX_MS = 250;
+const ENV_ATTACK_DEFAULT_MS = 15;
+const ENV_RELEASE_MIN_MS = 60;
+const ENV_RELEASE_MAX_MS = 2000;
+const ENV_RELEASE_DEFAULT_MS = 320;
+let ENV_ATTACK_MS = ENV_ATTACK_DEFAULT_MS;
+let ENV_RELEASE_MS = ENV_RELEASE_DEFAULT_MS;
 let PLAY_GEN = 0;
 
 // 当前用哪套律制发声：et（十二平均律，默认）/ just（纯律，以 TUNING_ROOT 为主音）
@@ -145,15 +157,15 @@ const TIMBRES = {
       [6.017, 0.032, "sine"],
       [7.026, 0.016, "sine"],
     ],
-    attack: 0.003, decay: 0.72, hold: 0.18, cutoff: 4400, gain: 0.145, release: 0.14,
-    keyScale: true, percussive: true, velBright: 0.9, filterDecay: 0.85, transient: 0.065,
+    attack: 0.004, decay: 0.72, hold: 0.18, cutoff: 4400, gain: 0.145, release: 0.36, relScale: 1.12,
+    keyScale: true, percussive: true, velBright: 0.9, filterDecay: 0.85, transient: 0.022,
   },
 
   tri: {
     cn: "三角波", en: "Triangle",
     hint: "原来的声音：三角波 + 一点二次泛音，最中性",
     oscs: [[1, 1, "triangle"], [2.003, 0.28, "sine"]],
-    attack: 0.012, decay: 0.22, hold: 0.40, cutoff: 2800, gain: 0.16, release: 0.06,
+    attack: 0.010, decay: 0.22, hold: 0.40, cutoff: 2800, gain: 0.16, release: 0.25, relScale: 0.82,
   },
 
   piano: {
@@ -163,7 +175,7 @@ const TIMBRES = {
       [1, 1, "triangle"], [2, 0.42, "sine"], [3, 0.20, "sine"],
       [4, 0.11, "sine"], [5, 0.055, "sine"], [6, 0.028, "sine"],
     ],
-    attack: 0.004, decay: 0.55, hold: 0.22, cutoff: 5200, gain: 0.15, release: 0.10,
+    attack: 0.004, decay: 0.55, hold: 0.22, cutoff: 5200, gain: 0.15, release: 0.28, relScale: 0.90,
     keyScale: true, percussive: true, velBright: 0.55, filterDecay: 0.65,
   },
 
@@ -174,7 +186,7 @@ const TIMBRES = {
       [1, 1.0, "sine"], [2, 0.24, "sine"], [3.001, 0.08, "sine"],
       [4.002, 0.14, "sine"], [7.01, 0.035, "sine"],
     ],
-    attack: 0.006, decay: 0.90, hold: 0.28, cutoff: 4200, gain: 0.165, release: 0.14,
+    attack: 0.006, decay: 0.90, hold: 0.28, cutoff: 4200, gain: 0.165, release: 0.32, relScale: 1.00,
     keyScale: true, percussive: true, velBright: 0.45, filterDecay: 0.75,
   },
 
@@ -185,15 +197,15 @@ const TIMBRES = {
       [1, 0.85, "sawtooth"], [2.001, 0.48, "triangle"],
       [3.003, 0.26, "sine"], [4.006, 0.15, "sine"], [6.012, 0.08, "sine"],
     ],
-    attack: 0.002, decay: 0.36, hold: 0.08, cutoff: 6800, gain: 0.125, release: 0.06,
-    keyScale: true, percussive: true, velBright: 0.35, filterDecay: 0.40, transient: 0.04,
+    attack: 0.004, decay: 0.36, hold: 0.08, cutoff: 6800, gain: 0.125, release: 0.22, relScale: 0.72,
+    keyScale: true, percussive: true, velBright: 0.35, filterDecay: 0.40, transient: 0.018,
   },
 
   organ: {
     cn: "管风琴", en: "Organ",
     hint: "纯分音叠加、没有起音噪，适合听和声",
     oscs: [[1, 1, "sine"], [2, 0.50, "sine"], [3, 0.24, "sine"], [4, 0.11, "sine"]],
-    attack: 0.030, decay: 0.020, hold: 0.88, cutoff: 6000, gain: 0.13, release: 0.12,
+    attack: 0.020, decay: 0.020, hold: 0.88, cutoff: 6000, gain: 0.13, release: 0.16, relScale: 0.55,
   },
 
   pad: {
@@ -203,14 +215,14 @@ const TIMBRES = {
       [1, 0.85, "triangle"], [1.0035, 0.55, "sine"], [0.9965, 0.55, "sine"],
       [2.002, 0.28, "sine"], [3.0, 0.10, "sine"],
     ],
-    attack: 0.16, decay: 0.45, hold: 0.80, cutoff: 2400, gain: 0.13, release: 0.38,
+    attack: 0.14, decay: 0.45, hold: 0.80, cutoff: 2400, gain: 0.13, release: 0.50, relScale: 1.50,
   },
 
   sine: {
     cn: "正弦", en: "Sine",
     hint: "只有一个正弦，最干净，练耳对音准最准",
     oscs: [[1, 1, "sine"]],
-    attack: 0.010, decay: 0.015, hold: 0.90, cutoff: 9000, gain: 0.17, release: 0.08,
+    attack: 0.008, decay: 0.015, hold: 0.90, cutoff: 9000, gain: 0.17, release: 0.20, relScale: 0.65,
   },
 };
 
@@ -218,6 +230,42 @@ function timbreOf(kind){ return TIMBRES[kind] || TIMBRES.tri; }
 function setTimbre(kind){ AUDIO_TIMBRE = TIMBRES[kind] ? kind : "tri"; }
 function getTimbre(){ return AUDIO_TIMBRE; }
 function timbreName(kind){ return timbreOf(kind).cn; }
+
+function setEnvAttack(ms){
+  const n = Number(ms);
+  if(isFinite(n)){
+    ENV_ATTACK_MS = Math.round(Math.max(ENV_ATTACK_MIN_MS, Math.min(ENV_ATTACK_MAX_MS, n)));
+  }
+  return ENV_ATTACK_MS;
+}
+
+function getEnvAttack(){ return ENV_ATTACK_MS; }
+
+function setEnvRelease(ms){
+  const n = Number(ms);
+  if(isFinite(n)){
+    ENV_RELEASE_MS = Math.round(Math.max(ENV_RELEASE_MIN_MS, Math.min(ENV_RELEASE_MAX_MS, n)));
+  }
+  return ENV_RELEASE_MS;
+}
+
+function getEnvRelease(){ return ENV_RELEASE_MS; }
+
+function effectiveAttackSec(T){
+  const envSec = ENV_ATTACK_MS / 1000;
+  const timbreAtt = (T && isFinite(T.attack)) ? T.attack : 0.005;
+  return Math.max(ENV_ATTACK_MIN_MS / 1000, Math.max(timbreAtt, envSec));
+}
+
+function effectiveReleaseSec(T){
+  const baseSec = ENV_RELEASE_MS / 1000;
+  const scale = (T && isFinite(T.relScale)) ? T.relScale : 1;
+  return Math.max(ENV_RELEASE_MIN_MS / 1000, Math.min(3.0, baseSec * scale));
+}
+
+function defaultStopFadeSec(){
+  return Math.max(0.09, Math.min(0.28, (ENV_RELEASE_MS / 1000) * 0.42));
+}
 
 // 零外部文件程序生成立体声房间脉冲响应（含早期反射与温暖高频阻尼衰减）
 function createRoomImpulse(ctx, duration, decay){
@@ -264,9 +312,10 @@ function applyReverbGains(){
     } else if(typeof AUDIO_DRY.gain.setValueAtTime === "function"){
       AUDIO_DRY.gain.setValueAtTime(dryVal, now);
       AUDIO_WET.gain.setValueAtTime(wetVal, now);
+    } else {
+      AUDIO_DRY.gain.value = dryVal;
+      AUDIO_WET.gain.value = wetVal;
     }
-    AUDIO_DRY.gain.value = dryVal;
-    AUDIO_WET.gain.value = wetVal;
   }catch(_){
     AUDIO_DRY.gain.value = dryVal;
     AUDIO_WET.gain.value = wetVal;
@@ -465,22 +514,52 @@ function holdGainAt(param, now, fallback){
   }
 }
 
+// 统一平滑释音：优先使用 Chromium/W3C 连续指数衰减 setTargetAtTime(0, now, rel/5)
+// 并在 relEnd 锁存后经 15ms 线性斜坡严格归零至 0.0，再延迟 20ms 停振，100% 消除打断与切尾爆音
+function smoothReleaseGain(param, now, rel){
+  const r = Math.max(STOP_MIN_FADE, isFinite(+rel) ? +rel : STOP_DEFAULT_FADE);
+  const tau = Math.max(0.012, r / 5);
+  const relEnd = now + r;
+  const zeroEnd = relEnd + ZERO_TAIL_SEC;
+  const stopAt = zeroEnd + STOP_GUARD_SEC;
+  if(typeof param.cancelAndHoldAtTime === "function" && typeof param.setTargetAtTime === "function"){
+    param.cancelAndHoldAtTime(now);
+    param.setTargetAtTime(0, now, tau);
+    param.cancelAndHoldAtTime(relEnd);
+    param.linearRampToValueAtTime(0, zeroEnd);
+  } else if(typeof param.setTargetAtTime === "function"){
+    const cur = param.value;
+    param.cancelScheduledValues(now);
+    param.setValueAtTime(Math.max(0.0001, isFinite(cur) ? cur : 0.0002), now);
+    param.setTargetAtTime(0, now, tau);
+    param.setValueAtTime(0, zeroEnd);
+  } else {
+    holdGainAt(param, now, 0.0002);
+    param.exponentialRampToValueAtTime(0.0001, relEnd);
+    param.linearRampToValueAtTime(0, zeroEnd);
+  }
+  return { relEnd: relEnd, zeroEnd: zeroEnd, stopAt: stopAt };
+}
+
 function stopOneVoice(v, now, f){
   if(!v || v.cleaned) return;
   try{
-    if(v.start > now){
+    if(v.start > now + 0.008){
       // 尚未起音的未来音符：零增益瞬停并立即断开，避免 gain=1 窗口爆音
       v.g.gain.cancelScheduledValues(now);
-      v.g.gain.setValueAtTime(0.0001, now);
+      v.g.gain.setValueAtTime(0, now);
       v.oscs.forEach(o => { try{ o.stop(now); }catch(_){} });
       if(v.extraSources) v.extraSources.forEach(s => { try{ s.stop(now); }catch(_){} });
       cleanupVoice(v);
       return;
     }
-    holdGainAt(v.g.gain, now, 0.0002);
-    v.g.gain.exponentialRampToValueAtTime(0.0001, now + f);
-    v.oscs.forEach(o => { try{ o.stop(now + f + 0.015); }catch(_){} });
-    if(v.extraSources) v.extraSources.forEach(s => { try{ s.stop(now + f + 0.015); }catch(_){} });
+    const res = smoothReleaseGain(v.g.gain, now, f);
+    v.end = res.stopAt + 0.02;
+    if(!v.stopScheduled){
+      v.stopScheduled = true;
+      v.oscs.forEach(o => { try{ o.stop(res.stopAt); }catch(_){} });
+      if(v.extraSources) v.extraSources.forEach(s => { try{ s.stop(res.stopAt); }catch(_){} });
+    }
   }catch(_){
     cleanupVoice(v);
   }
@@ -488,18 +567,20 @@ function stopOneVoice(v, now, f){
 
 function fadeOutLiveVoice(v, now, fadeSec){
   if(!v || v.cleaned) return;
-  const f = Math.max(STOP_MIN_FADE, isFinite(+fadeSec) ? +fadeSec : 0.08);
+  const f = Math.max(STOP_MIN_FADE, isFinite(+fadeSec) ? +fadeSec : (v.release || 0.25));
   v.releasing = true;
   v.held = false;
   v.sustained = false;
-  v.releaseEnd = now + f + 0.02;
   if(LIVE_ACTIVE.get(v.midi) === v) LIVE_ACTIVE.delete(v.midi);
   if(LIVE_RELEASING.indexOf(v) < 0) LIVE_RELEASING.push(v);
   try{
-    holdGainAt(v.g.gain, now, 0.0002);
-    v.g.gain.exponentialRampToValueAtTime(0.0001, now + f);
-    v.oscs.forEach(o => { try{ o.stop(now + f + 0.02); }catch(_){} });
-    if(v.extraSources) v.extraSources.forEach(s => { try{ s.stop(now + f + 0.02); }catch(_){} });
+    const res = smoothReleaseGain(v.g.gain, now, f);
+    v.releaseEnd = res.stopAt + 0.02;
+    if(!v.stopScheduled){
+      v.stopScheduled = true;
+      v.oscs.forEach(o => { try{ o.stop(res.stopAt); }catch(_){} });
+      if(v.extraSources) v.extraSources.forEach(s => { try{ s.stop(res.stopAt); }catch(_){} });
+    }
   }catch(_){
     cleanupLiveVoice(v);
   }
@@ -520,15 +601,16 @@ function pruneVoices(){
   for(const v of expiredLive) cleanupLiveVoice(v);
 }
 
-// 停掉当前所有在响的排程音（fade 秒内淡出，最低 15ms 防爆音；同时取消待恢复的异步排程）
+// 停掉当前所有在响的排程音（随用户 Release 自适应柔和淡出，最低 45ms + 归零尾防爆音；同时取消待恢复的异步排程）
 function stopVoices(fade){
   PLAY_GEN++;
   if(typeof clearMarks === "function") clearMarks();
   if(!AUDIO_CTX) return;
   if(!VOICES.length) return;
   const now = AUDIO_CTX.currentTime;
-  const raw = fade === undefined ? 0.04 : +fade;
-  const f = Math.max(STOP_MIN_FADE, isFinite(raw) ? raw : 0.04);
+  const defFade = defaultStopFadeSec();
+  const raw = fade === undefined ? defFade : +fade;
+  const f = Math.max(STOP_MIN_FADE, isFinite(raw) ? raw : defFade);
   const list = VOICES.slice();
   VOICES = [];
   for(const v of list) stopOneVoice(v, now, f);
@@ -552,9 +634,12 @@ function setupVoiceFilter(ctx, T, f, safeVel, t, k){
   return filt;
 }
 
-// 可选击弦/拨弦瞬态噪声（grand / harpsi）；无 BufferSource 环境优雅跳过
-function attachHammerTransient(ctx, T, f, t, safeVel, pScale, destNode){
+// 可选击弦/拨弦瞬态噪声（grand / harpsi）：严格从 0 起步并柔和带通，慢起音时自动衰减，杜绝瞬态爆点
+function attachHammerTransient(ctx, T, f, t, safeVel, pScale, destNode, attSec){
   if(!T.transient || typeof ctx.createBufferSource !== "function") return null;
+  // 用户手动调慢起音（>35ms）时平滑弱化击弦敲击声，保持纯柔起音
+  const attScale = attSec > 0.035 ? Math.max(0, 1 - (attSec - 0.035) / 0.06) : 1;
+  if(attScale <= 0.02) return null;
   const buf = getTransientNoiseBuffer(ctx);
   if(!buf) return null;
   try{
@@ -562,21 +647,29 @@ function attachHammerTransient(ctx, T, f, t, safeVel, pScale, destNode){
     src.buffer = buf;
     const bp = ctx.createBiquadFilter();
     bp.type = "bandpass";
-    bp.frequency.value = Math.min(5000, f * 3.2 + 900);
-    if(bp.Q) bp.Q.value = 1.2;
+    bp.frequency.value = Math.min(2400, f * 2.2 + 650);
+    if(bp.Q) bp.Q.value = 0.85;
     const tg = ctx.createGain();
-    const peak = Math.max(0.0002, T.transient * safeVel * pScale);
+    const peak = Math.max(0.0002, T.transient * safeVel * pScale * attScale);
     const now = ctx.currentTime;
-    tg.gain.value = 0.0001;
-    tg.gain.setValueAtTime(0.0001, now);
-    if(t > now) tg.gain.setValueAtTime(0.0001, t);
-    tg.gain.linearRampToValueAtTime(peak, t + 0.002);
-    tg.gain.exponentialRampToValueAtTime(0.0001, t + 0.024);
+    const trAtt = Math.max(0.005, Math.min(0.010, (attSec || 0.015) * 0.45));
+    tg.gain.value = 0;
+    tg.gain.setValueAtTime(0, now);
+    if(t > now) tg.gain.setValueAtTime(0, t);
+    tg.gain.linearRampToValueAtTime(peak, t + trAtt);
+    tg.gain.exponentialRampToValueAtTime(0.0001, t + trAtt + 0.020);
+    tg.gain.linearRampToValueAtTime(0, t + trAtt + 0.026);
     src.connect(bp);
     bp.connect(tg);
     tg.connect(destNode);
+    // 仅清理瞬态噪声自身子链，绝不触发主声部提前 disconnect
+    src.onended = function(){
+      try{ src.disconnect(); }catch(_){}
+      try{ bp.disconnect(); }catch(_){}
+      try{ tg.disconnect(); }catch(_){}
+    };
     src.start(t);
-    src.stop(t + 0.028);
+    src.stop(t + trAtt + 0.056);
     return { sources: [src], nodes: [src, bp, tg] };
   }catch(_){
     return null;
@@ -616,9 +709,9 @@ function toneAt(midi, when, dur, vel, a4, tonicPc, t0, polyScale){
 
   const filt = setupVoiceFilter(ctx, T, f, safeVel, t, k);
   const g = ctx.createGain();
-  // 建节点即锁死 intrinsic value 与 now 锚点为 0.0001：绝不留默认 1.0，防抢断爆音
-  g.gain.value = 0.0001;
-  g.gain.setValueAtTime(0.0001, now);
+  // 建节点即严格归零：绝不留默认 1.0，防起音相位归零爆音与抢断爆音
+  g.gain.value = 0;
+  g.gain.setValueAtTime(0, now);
   filt.connect(g); g.connect(AUDIO_MASTER);
 
   const oscs = [], ogs = [];
@@ -637,16 +730,23 @@ function toneAt(midi, when, dur, vel, a4, tonicPc, t0, polyScale){
   const pScale = (polyScale !== undefined && isFinite(polyScale) && polyScale > 0) ? polyScale : 1;
   const peak = Math.max(0.0002, T.gain * safeVel * pScale);
   const len = Math.max(0.14, safeDur);
-  const end = t + len;
-  const att = Math.min(T.attack, len * 0.2);
+  const gateEnd = t + len;
+  // 和弦多音并发时按音高施加 0..1.2ms 亚毫秒级微去相柔化起音，打散同相冲击峰
+  const chordMicroSpread = pScale < 0.99 ? (((Math.abs(Math.round(midi)) * 5) % 7) * 0.0002) : 0;
+  const rawAtt = effectiveAttackSec(T) + chordMicroSpread;
+  const att = Math.max(0.005, Math.min(rawAtt, len * 0.85));
   const attEnd = t + att;
-  const rel = Math.min(T.release || 0.06, len * 0.35);
-  const sustainEnd = Math.max(attEnd + 0.005, end - rel);
-  const dec = Math.min(T.decay * k, len * 0.55);
+  const sustainEnd = Math.max(attEnd + 0.005, gateEnd);
+  const dec = Math.min(T.decay * k, Math.max(0.01, sustainEnd - attEnd));
   const decayEnd = Math.min(attEnd + dec, sustainEnd);
   const holdVal = Math.max(0.0002, peak * T.hold);
+  // 自然乐器 Release 延伸在 gateEnd (t + dur) 之后，再经 15ms 严格归零至 0.0 并留 28ms 保护后才停振
+  const rel = effectiveReleaseSec(T);
+  const relEnd = sustainEnd + rel;
+  const zeroEnd = relEnd + ZERO_TAIL_SEC;
+  const stopAt = zeroEnd + STOP_GUARD_SEC;
 
-  if(t > now) g.gain.setValueAtTime(0.0001, t);
+  if(t > now) g.gain.setValueAtTime(0, t);
   g.gain.linearRampToValueAtTime(peak, attEnd);
   if(decayEnd > attEnd){
     g.gain.exponentialRampToValueAtTime(holdVal, decayEnd);
@@ -656,9 +756,10 @@ function toneAt(midi, when, dur, vel, a4, tonicPc, t0, polyScale){
   if(sustainEnd > decayEnd){
     g.gain.setValueAtTime(holdVal, sustainEnd);
   }
-  g.gain.exponentialRampToValueAtTime(0.0001, end);
+  g.gain.exponentialRampToValueAtTime(0.0001, relEnd);
+  g.gain.linearRampToValueAtTime(0, zeroEnd);
 
-  const transient = attachHammerTransient(ctx, T, f, t, safeVel, pScale, AUDIO_MASTER);
+  const transient = attachHammerTransient(ctx, T, f, t, safeVel, pScale, AUDIO_MASTER, att);
 
   pruneVoices();
   // 硬复音上限（32 声）：仅统计在目标时刻 t 同时发声的声部，
@@ -685,11 +786,21 @@ function toneAt(midi, when, dur, vel, a4, tonicPc, t0, polyScale){
     extraSources: transient ? transient.sources : null,
     extraNodes: transient ? transient.nodes : null,
     start: t,
-    end: end + 0.06,
+    gateEnd: gateEnd,
+    relEnd: relEnd,
+    zeroEnd: zeroEnd,
+    stopAt: stopAt,
+    end: stopAt + 0.02,
+    stopScheduled: false,
     cleaned: false,
   };
   if(oscs[0]) oscs[0].onended = () => cleanupVoice(voice);
-  oscs.forEach(o => { o.start(t); o.stop(end + 0.04); });
+  // 基频准时起振，高次泛音附加 0.3..1.1ms 亚毫秒微去相偏移，打散全泛音同相瞬态
+  oscs.forEach((o, i) => {
+    const partialOffset = i === 0 ? 0 : (0.0003 + (((Math.abs(Math.round(midi)) * 7 + i * 13) % 9) * 0.0001));
+    o.start(t + partialOffset);
+    o.stop(stopAt);
+  });
   VOICES.push(voice);
 
   // WebMIDI 输出联动（仅在用户已选输出端口时转发）
@@ -717,12 +828,7 @@ function tone(midi, when, dur, vel){
 
 function stealForLiveVoice(now){
   pruneVoices();
-  // 先裁剪过多的淡出尾音（最多保留 4 声平滑淡出），防节点堆积
-  while(LIVE_RELEASING.length > 4){
-    const oldestRel = LIVE_RELEASING.shift();
-    try{ oldestRel.oscs.forEach(o => { try{ o.stop(now); }catch(_){} }); }catch(_){}
-    cleanupLiveVoice(oldestRel);
-  }
+  // 仅当活跃声部触及 32 声上限时柔和窃取，绝不因少量淡出尾音就硬切正在释放的声音
   while((LIVE_ACTIVE.size + VOICES.length) >= MAX_VOICES){
     // 优先窃取最早的「仅靠延音踏板保持、手指已松开」的声部
     let victim = null;
@@ -738,7 +844,7 @@ function stealForLiveVoice(now){
       stopOneVoice(oldSched, now, STOP_MIN_FADE);
       continue;
     }
-    // 全是当前按住的实时声部：窃取最早起音的那个并做 15ms 防爆音切尾
+    // 全是当前按住的实时声部：窃取最早起音的那个并做平滑防爆音淡出
     let oldestHeld = null;
     for(const v of LIVE_ACTIVE.values()){
       if(!oldestHeld || v.start < oldestHeld.start) oldestHeld = v;
@@ -746,10 +852,12 @@ function stealForLiveVoice(now){
     if(!oldestHeld) break;
     fadeOutLiveVoice(oldestHeld, now, STOP_MIN_FADE);
   }
-  while(LIVE_RELEASING.length > 4){
+  // 淡出尾音队列留足 16 声余量；仅极端连续溢出时加速衰减并等待自然停振，不硬断开爆音
+  while(LIVE_RELEASING.length > 16){
     const oldestRel = LIVE_RELEASING.shift();
-    try{ oldestRel.oscs.forEach(o => { try{ o.stop(now); }catch(_){} }); }catch(_){}
-    cleanupLiveVoice(oldestRel);
+    if(oldestRel && !oldestRel.cleaned && oldestRel.releaseEnd && now >= oldestRel.releaseEnd){
+      cleanupLiveVoice(oldestRel);
+    }
   }
 }
 
@@ -775,23 +883,25 @@ function liveNoteOn(midi, velocity, opts){
   const timbreKey = (opts.timbre && TIMBRES[opts.timbre]) ? opts.timbre : AUDIO_TIMBRE;
   const T = timbreOf(timbreKey);
 
-  // 同音重击：先柔和切尾再触发新声部，绝不爆音
+  // 同音重击：先柔和切尾（65ms 连续释音）再触发新声部，绝不爆音
   if(LIVE_ACTIVE.has(m)){
     const prev = LIVE_ACTIVE.get(m);
     LIVE_ACTIVE.delete(m);
-    fadeOutLiveVoice(prev, now, 0.025);
+    fadeOutLiveVoice(prev, now, 0.065);
   }
 
   stealForLiveVoice(now);
 
+  const t = now + 0.004;
   const f = freqFor(m, opts.a4, opts.tonicPc);
   const nyquist = ctx.sampleRate ? ctx.sampleRate * 0.48 : 20000;
   const k = T.keyScale ? Math.max(0.35, Math.min(1.6, 440 / f)) : 1;
 
-  const filt = setupVoiceFilter(ctx, T, f, normVel, now, k);
+  const filt = setupVoiceFilter(ctx, T, f, normVel, t, k);
   const g = ctx.createGain();
-  g.gain.value = 0.0001;
-  g.gain.setValueAtTime(0.0001, now);
+  g.gain.value = 0;
+  g.gain.setValueAtTime(0, now);
+  g.gain.setValueAtTime(0, t);
   filt.connect(g); g.connect(AUDIO_MASTER);
 
   const oscs = [], ogs = [];
@@ -802,7 +912,7 @@ function liveNoteOn(midi, velocity, opts){
     o.type = type;
     o._baseFreq = Math.min(nyquist, fr);
     o.frequency.value = o._baseFreq;
-    if(PITCH_BEND_SEMITONES !== 0) applyBendToOsc(o, PITCH_BEND_SEMITONES, now);
+    if(PITCH_BEND_SEMITONES !== 0) applyBendToOsc(o, PITCH_BEND_SEMITONES, t);
     og.gain.value = amp;
     o.connect(og); og.connect(filt);
     oscs.push(o); ogs.push(og);
@@ -812,24 +922,24 @@ function liveNoteOn(midi, velocity, opts){
   const livePoly = Math.max(1, LIVE_ACTIVE.size + 1);
   const pScale = 1 / Math.pow(livePoly, 0.25);
   const peak = Math.max(0.0002, T.gain * normVel * pScale);
-  const att = Math.max(0.002, T.attack);
+  const att = effectiveAttackSec(T);
   const dec = Math.max(0.02, T.decay * k);
   const holdVal = Math.max(0.0002, peak * T.hold);
 
-  g.gain.linearRampToValueAtTime(peak, now + att);
-  g.gain.exponentialRampToValueAtTime(holdVal, now + att + dec);
+  g.gain.linearRampToValueAtTime(peak, t + att);
+  g.gain.exponentialRampToValueAtTime(holdVal, t + att + dec);
   if(T.percussive){
     // 钢琴/电钢/拨弦长按时的自然琴弦渐弱
     const tailFloor = Math.max(0.0002, holdVal * 0.12);
-    g.gain.exponentialRampToValueAtTime(tailFloor, now + att + dec + 6.5 * k);
+    g.gain.exponentialRampToValueAtTime(tailFloor, t + att + dec + 6.5 * k);
   }
 
-  const transient = attachHammerTransient(ctx, T, f, now, normVel, pScale, AUDIO_MASTER);
+  const transient = attachHammerTransient(ctx, T, f, t, normVel, pScale, AUDIO_MASTER, att);
 
   const voice = {
     midi: m,
     timbreKey: timbreKey,
-    release: T.release || 0.08,
+    release: effectiveReleaseSec(T),
     velocity: normVel,
     g: g,
     oscs: oscs,
@@ -837,16 +947,20 @@ function liveNoteOn(midi, velocity, opts){
     filt: filt,
     extraSources: transient ? transient.sources : null,
     extraNodes: transient ? transient.nodes : null,
-    start: now,
+    start: t,
     held: true,
     sustained: false,
     releasing: false,
     releaseEnd: 0,
+    stopScheduled: false,
     cleaned: false,
   };
 
   if(oscs[0]) oscs[0].onended = () => cleanupLiveVoice(voice);
-  oscs.forEach(o => { o.start(now); });
+  oscs.forEach((o, i) => {
+    const partialOffset = i === 0 ? 0 : (0.0003 + (((Math.abs(m) * 7 + i * 13) % 9) * 0.0001));
+    o.start(t + partialOffset);
+  });
   LIVE_ACTIVE.set(m, voice);
   return voice;
 }
@@ -866,7 +980,8 @@ function liveNoteOff(midi, opts){
     return true;
   }
   const now = AUDIO_CTX ? AUDIO_CTX.currentTime : 0;
-  fadeOutLiveVoice(voice, now, voice.release || 0.08);
+  const rel = effectiveReleaseSec(timbreOf(voice.timbreKey));
+  fadeOutLiveVoice(voice, now, rel);
   return true;
 }
 
@@ -888,7 +1003,8 @@ function setSustainPedal(down, opts){
       if(!v.held) toRelease.push(v);
     }
     for(const v of toRelease){
-      fadeOutLiveVoice(v, now, v.release || 0.08);
+      const rel = effectiveReleaseSec(timbreOf(v.timbreKey));
+      fadeOutLiveVoice(v, now, rel);
     }
   }
   return SUSTAIN_DOWN;
@@ -928,8 +1044,9 @@ function allLiveNotesOff(fade, opts){
     try{ WebMidiBridge.sendAllNotesOff(opts.channel || 0); }catch(_){}
   }
   const now = AUDIO_CTX ? AUDIO_CTX.currentTime : 0;
-  const raw = (fade === undefined || fade === null || typeof fade === "boolean") ? 0.03 : +fade;
-  const f = Math.max(STOP_MIN_FADE, isFinite(raw) ? raw : 0.03);
+  const defFade = Math.max(0.10, Math.min(0.32, (ENV_RELEASE_MS / 1000) * 0.45));
+  const raw = (fade === undefined || fade === null || typeof fade === "boolean") ? defFade : +fade;
+  const f = Math.max(LIVE_STOP_MIN_FADE, isFinite(raw) ? raw : defFade);
   const active = Array.from(LIVE_ACTIVE.values());
   LIVE_ACTIVE.clear();
   for(const v of active) fadeOutLiveVoice(v, now, f);
@@ -1003,18 +1120,20 @@ function normalizeAccentLevel(accent){
   return 0;
 }
 
-// 节拍器单次点击：强拍清脆高音木鱼脉冲、次强拍中音脉冲、弱拍柔和低音脉冲，零削波
+// 节拍器单次点击：强拍清脆高音木鱼脉冲、次强拍中音脉冲、弱拍柔和低音脉冲，>=3.5ms 起音并完整归零防 DC 咔哒声
 function playMetronomeClick(time, accent){
   const ctx = audio();
   if(!ctx || !AUDIO_MASTER) return null;
   const now = ctx.currentTime;
   const t = (time !== undefined && time !== null && isFinite(Number(time)))
-    ? Math.max(now, Number(time))
+    ? Math.max(now + 0.002, Number(time))
     : (now + 0.005);
   const level = normalizeAccentLevel(accent);
   const freq = level === 2 ? 1320 : (level === 1 ? 1020 : 800);
   const peak = level === 2 ? 0.24 : (level === 1 ? 0.16 : 0.105);
-  const dur = level === 2 ? 0.038 : (level === 1 ? 0.032 : 0.026);
+  const dur = level === 2 ? 0.042 : (level === 1 ? 0.036 : 0.030);
+  const zeroEnd = t + dur + 0.010;
+  const stopAt = zeroEnd + STOP_GUARD_SEC;
 
   const osc = ctx.createOscillator();
   const g = ctx.createGain();
@@ -1022,14 +1141,15 @@ function playMetronomeClick(time, accent){
   osc.frequency.value = freq;
   if(typeof osc.frequency.setValueAtTime === "function" && typeof osc.frequency.exponentialRampToValueAtTime === "function"){
     osc.frequency.setValueAtTime(freq * 1.18, t);
-    osc.frequency.exponentialRampToValueAtTime(freq, t + 0.012);
+    osc.frequency.exponentialRampToValueAtTime(freq, t + 0.014);
   }
 
-  g.gain.value = 0.0001;
-  g.gain.setValueAtTime(0.0001, now);
-  if(t > now) g.gain.setValueAtTime(0.0001, t);
-  g.gain.linearRampToValueAtTime(peak, t + 0.002);
+  g.gain.value = 0;
+  g.gain.setValueAtTime(0, now);
+  if(t > now) g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(peak, t + 0.0035);
   g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  g.gain.linearRampToValueAtTime(0, zeroEnd);
 
   // 干声直达：有干湿总线时走干路保持木鱼清脆，否则走主总线
   const dest = AUDIO_DRY || AUDIO_MASTER;
@@ -1041,8 +1161,8 @@ function playMetronomeClick(time, accent){
     try{ g.disconnect(); }catch(_){}
   };
   osc.start(t);
-  osc.stop(t + dur + 0.012);
-  return { time: t, accent: level, freq: freq };
+  osc.stop(stopAt);
+  return { time: t, accent: level, freq: freq, zeroEnd: zeroEnd, stopAt: stopAt };
 }
 
 function normalizeLookaheadEvents(rawEvents){
@@ -1150,7 +1270,7 @@ function createLookaheadPlayer(opts){
   function stopPlayerVoices(fade){
     if(!AUDIO_CTX || !playerVoices.length) return;
     const now = AUDIO_CTX.currentTime;
-    const f = Math.max(STOP_MIN_FADE, fade || 0.025);
+    const f = Math.max(STOP_MIN_FADE, fade || 0.10);
     const list = playerVoices.slice();
     playerVoices = [];
     for(const v of list){
@@ -1294,7 +1414,7 @@ function createLookaheadPlayer(opts){
     const ctx = audio();
     if(!ctx) return false;
     clearTimer();
-    stopPlayerVoices(0.02);
+    stopPlayerVoices(0.10);
     playing = true;
     paused = false;
     pausedBeat = 0;
@@ -1315,7 +1435,7 @@ function createLookaheadPlayer(opts){
     const now = AUDIO_CTX ? AUDIO_CTX.currentTime : anchorTime;
     pausedBeat = Math.max(0, beatAt(now));
     clearTimer();
-    stopPlayerVoices(0.02);
+    stopPlayerVoices(0.10);
     playing = false;
     paused = true;
     return true;
@@ -1337,7 +1457,7 @@ function createLookaheadPlayer(opts){
 
   function stop(){
     clearTimer();
-    stopPlayerVoices(0.025);
+    stopPlayerVoices(0.10);
     playing = false;
     paused = false;
     pausedBeat = 0;
@@ -1430,7 +1550,7 @@ function playEvents(events, a4, tonicPc){
   if(!events || !events.length) return;
   const ctx = audio(true);
   if(!ctx) return;
-  stopVoices();
+  stopVoices(0.11);
   const gen = PLAY_GEN;
   const schedule = () => {
     if(gen !== PLAY_GEN || !AUDIO_CTX || AUDIO_CTX.state === "closed") return;
@@ -1514,10 +1634,9 @@ function droneOff(){
   }
   const t = ctx.currentTime;
   try{
-    holdGainAt(d.g.gain, t, 0.0002);
-    d.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
+    const res = smoothReleaseGain(d.g.gain, t, 0.45);
     if(d.oscs[0]) d.oscs[0].onended = disconnectDrone;
-    d.oscs.forEach(o => { try{ o.stop(t + 0.48); }catch(_){} });
+    d.oscs.forEach(o => { try{ o.stop(res.stopAt); }catch(_){} });
   }catch(_){
     disconnectDrone();
   }

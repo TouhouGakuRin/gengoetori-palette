@@ -214,6 +214,36 @@ test("store：v2.0 新增键 instView / reverb / libCollapsed / stage* / quizFix
   assert.equal(s2.get("quizFixedTonic"), true);
 });
 
+test("store：attackMs 与 releaseMs 持久化与范围钳制", () => {
+  LS.clear();
+  const s1 = ML.createStore({ attackMs: 15, releaseMs: 320 });
+  s1.set("attackMs", 42);
+  s1.set("releaseMs", 650);
+  assert.equal(LS.getItem("mlab-attack"), "42");
+  assert.equal(LS.getItem("mlab-release"), "650");
+
+  // 越界与小数整数钳制
+  s1.set("attackMs", 1);    assert.equal(s1.get("attackMs"), 5);
+  s1.set("attackMs", 999);  assert.equal(s1.get("attackMs"), 250);
+  s1.set("attackMs", 24.6); assert.equal(s1.get("attackMs"), 25);
+  s1.set("releaseMs", 10);  assert.equal(s1.get("releaseMs"), 60);
+  s1.set("releaseMs", 5000); assert.equal(s1.get("releaseMs"), 2000);
+  s1.set("releaseMs", 480.4); assert.equal(s1.get("releaseMs"), 480);
+
+  const s2 = ML.createStore({ attackMs: 15, releaseMs: 320 });
+  s2.load();
+  assert.equal(s2.get("attackMs"), 25);
+  assert.equal(s2.get("releaseMs"), 480);
+
+  // 非法/越界持久化值回落默认
+  LS.setItem("mlab-attack", "2");
+  LS.setItem("mlab-release", "9999");
+  const s3 = ML.createStore({ attackMs: 15, releaseMs: 320 });
+  s3.load();
+  assert.equal(s3.get("attackMs"), 15);
+  assert.equal(s3.get("releaseMs"), 320);
+});
+
 /* ---------------- 音频计划 ---------------- */
 
 test("freqOf：十二平均律，A4=440 与自定义参考都正确", () => {
@@ -364,12 +394,15 @@ test("playQuiz：音阶与主和弦在同一条时间线上全部出声（后来
     assert.ok(r.lastStop > r.start,
       `振荡器 start=${r.start?.toFixed(2)} 被提前掐到 ${r.lastStop?.toFixed(2)} —— 多批次播放被 stopVoices 误杀`);
   }
-  // 音阶的音都应活到自己的自然结尾，且主和弦起音不与音阶末音重叠
+  // 音阶的音都应活到自己的自然 Release 尾音结束，且主和弦起音不早于音阶末音门限结束
   const scaleRecs = recs.filter(r => r.start <= 2.3);
+  const lastScaleStart = Math.max(...scaleRecs.map(r => r.start));
   const lastScaleEnd = Math.max(...scaleRecs.map(r => r.origEnd));
   const firstChordStart = Math.min(...chordStarts.map(r => r.start));
-  assert.ok(firstChordStart >= lastScaleEnd - 0.05,
-    `主和弦起音(${firstChordStart.toFixed(3)})不应早于音阶末音结束(${lastScaleEnd.toFixed(3)})`);
+  assert.ok(firstChordStart >= lastScaleStart + 0.62 + 0.20,
+    `主和弦起音(${firstChordStart.toFixed(3)})不应早于音阶末音门限结束(${(lastScaleStart + 0.62 + 0.20).toFixed(3)})`);
+  assert.ok(lastScaleEnd >= lastScaleStart + 0.62,
+    `音阶末音停振(${lastScaleEnd.toFixed(3)})应保留完整自然 Release 尾音`);
   for(const r of scaleRecs){
     assert.ok(r.lastStop >= r.origEnd - 1e-9,
       `start=${r.start.toFixed(2)} 的音被剪短：原定 ${r.origEnd.toFixed(2)}，实际 ${r.lastStop.toFixed(2)}`);

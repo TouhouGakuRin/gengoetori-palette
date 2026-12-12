@@ -70,6 +70,10 @@ function createStageHarness(opts){
         getAttribute(k){ return attrs[k]; },
         addEventListener(ev, fn){ (listeners[ev] = listeners[ev] || []).push(fn); },
         removeEventListener(){},
+        dispatchEvent(ev){
+          const t = typeof ev === "string" ? ev : (ev && ev.type);
+          (listeners[t] || []).forEach(fn => fn(ev));
+        },
         querySelectorAll(sel){
           if(this.id === "ptqKeyboard" && sel === "[data-midi]"){
             return this._parsedKeys || [];
@@ -122,7 +126,12 @@ function createStageHarness(opts){
       },
     };
     const uiRegister = () => {};
-    const state = { a4: 440, timbre: "grand", stageSpan: 61, stageGuide: true, stageKeys: true };
+    const state = { a4: 440, timbre: "grand", stageSpan: 61, stageGuide: true, stageKeys: true, attackMs: 15, releaseMs: 320 };
+    const __storeLog = [];
+    const store = {
+      set(k, v){ state[k] = v; __storeLog.push({k, v}); return v; },
+      get(k){ return state[k]; },
+    };
     const activeMode = () => MODES.find(m => m.id === "${modeId}") || MODES[0];
     const tonicObj = () => TONICS[${tonicIdx}];
     const __audioLog = [];
@@ -130,6 +139,8 @@ function createStageHarness(opts){
     let __pitchBend = 0;
     let __timbre = "grand";
     let __reverb = 0.2;
+    let __attackMs = 15;
+    let __releaseMs = 320;
     let __captured = null;
     const liveNoteOn = (m, vel, o) => { __audioLog.push({type:"on", m, vel, opts: o}); };
     const liveNoteOff = (m, o) => { __audioLog.push({type:"off", m, opts: o}); };
@@ -140,6 +151,10 @@ function createStageHarness(opts){
     const getTimbre = () => __timbre;
     const setReverbMix = (v) => { __reverb = v; };
     const getReverbMix = () => __reverb;
+    const setEnvAttack = (ms) => { __attackMs = Math.max(5, Math.min(250, Math.round(Number(ms)))); return __attackMs; };
+    const getEnvAttack = () => __attackMs;
+    const setEnvRelease = (ms) => { __releaseMs = Math.max(60, Math.min(2000, Math.round(Number(ms)))); return __releaseMs; };
+    const getEnvRelease = () => __releaseMs;
     const deckCaptureMidis = (midis) => { __captured = midis.slice(); return true; };
   `;
   const code = shim
@@ -149,10 +164,11 @@ function createStageHarness(opts){
       renderPianoStage, isPianoStageActive, syncPianoStageTheme,
       stageNoteOn, stageNoteOff, setStageSustain, stageAllNotesOff, stageCaptureToDeck,
       handleStageMidiMessage, shiftStageOct, getStageActiveMidis,
-      __getEl, window, document, __audioLog,
+      __getEl, window, document, __audioLog, __storeLog, state,
       getCaptured: () => __captured,
       getPitchBend: () => __pitchBend,
       getSustain: () => __sustainState,
+      getEnvAttack, getEnvRelease,
       WebMidiBridge,
     };`;
   const fn = new Function(code);
@@ -301,4 +317,49 @@ test("演奏台：WebMIDI 输入联动 NoteOn/Off 力度着色、CC64 延音、P
   H.window._emit("keydown", {code: "KeyQ", repeat: false, preventDefault(){}});
   assert.deepEqual(H.getStageActiveMidis(), [], "dialog[open] 时不得触发琴键");
   H.document._setDialogOpen(false);
+});
+
+
+test("演奏台：#ptqAttack 与 #ptqRelease 双向同步音频引擎、store 与设置面板数值框", () => {
+  const H = createStageHarness();
+  H.renderPianoStage();
+
+  const ptqAtt = H.__getEl("ptqAttack");
+  const ptqRel = H.__getEl("ptqRelease");
+  const setAtt = H.__getEl("setAttack");
+  const setRel = H.__getEl("setRelease");
+
+  assert.equal(ptqAtt.value, "15", "renderPianoStage 应同步默认 Attack 15ms");
+  assert.equal(ptqRel.value, "320", "renderPianoStage 应同步默认 Release 320ms");
+  assert.equal(ptqAtt.classList.contains("scrub-num"), true, "#ptqAttack 应接入 bindScrubNumber");
+  assert.equal(ptqRel.classList.contains("scrub-num"), true, "#ptqRelease 应接入 bindScrubNumber");
+
+  // 拖调/输入 Attack = 45ms
+  ptqAtt.value = "45";
+  ptqAtt.dispatchEvent({type: "input"});
+  assert.equal(H.getEnvAttack(), 45);
+  assert.equal(H.state.attackMs, 45);
+  assert.equal(setAtt.value, "45", "应同步更新设置弹窗 #setAttack");
+  assert.equal(globalThis.localStorage.getItem("mlab-attack"), "45");
+
+  // 拖调/输入 Release = 680ms
+  ptqRel.value = "680";
+  ptqRel.dispatchEvent({type: "input"});
+  assert.equal(H.getEnvRelease(), 680);
+  assert.equal(H.state.releaseMs, 680);
+  assert.equal(setRel.value, "680", "应同步更新设置弹窗 #setRelease");
+  assert.equal(globalThis.localStorage.getItem("mlab-release"), "680");
+
+  // 越界值钳制
+  ptqAtt.value = "999";
+  ptqAtt.dispatchEvent({type: "change"});
+  assert.equal(H.getEnvAttack(), 250, "Attack 上限应钳制在 250ms");
+  assert.equal(setAtt.value, "250");
+
+  ptqRel.value = "10";
+  ptqRel.dispatchEvent({type: "change"});
+  assert.equal(H.getEnvRelease(), 60, "Release 下限应钳制在 60ms");
+  assert.equal(setRel.value, "60");
+
+  globalThis.localStorage.clear();
 });

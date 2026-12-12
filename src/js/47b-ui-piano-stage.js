@@ -664,6 +664,22 @@ function syncStageRackControls(){
     revEl.value = String(Math.round(mix * 100));
   }
 
+  const attEl = ptqEl("ptqAttack");
+  if(attEl && (typeof document === "undefined" || document.activeElement !== attEl)){
+    const att = typeof getEnvAttack === "function"
+      ? getEnvAttack()
+      : ((typeof state !== "undefined" && state && isFinite(Number(state.attackMs))) ? Number(state.attackMs) : 15);
+    attEl.value = String(Math.max(5, Math.min(250, Math.round(att))));
+  }
+
+  const relEl = ptqEl("ptqRelease");
+  if(relEl && (typeof document === "undefined" || document.activeElement !== relEl)){
+    const rel = typeof getEnvRelease === "function"
+      ? getEnvRelease()
+      : ((typeof state !== "undefined" && state && isFinite(Number(state.releaseMs))) ? Number(state.releaseMs) : 320);
+    relEl.value = String(Math.max(60, Math.min(2000, Math.round(rel))));
+  }
+
   const spanBox = ptqEl("ptqSpan");
   if(spanBox && typeof spanBox.querySelectorAll === "function"){
     spanBox.querySelectorAll("[data-span]").forEach(b => {
@@ -756,6 +772,46 @@ function wireStageOnce(){
     }
     revEl.addEventListener("input", () => applyRev(revEl.value));
     revEl.addEventListener("change", () => applyRev(revEl.value));
+  }
+
+  // 起音 Attack 可拖调数值框（5–250 ms，步进 1，默认 15）
+  const attEl = ptqEl("ptqAttack");
+  if(attEl){
+    const applyAtt = ms => {
+      const raw = Number(ms);
+      const clamped = Math.max(5, Math.min(250, Math.round(isFinite(raw) ? raw : 15)));
+      if(typeof setEnvAttack === "function") setEnvAttack(clamped);
+      saveStagePref("mlab-attack", "attackMs", clamped);
+      const setAtt = ptqEl("setAttack");
+      if(setAtt && (typeof document === "undefined" || document.activeElement !== setAtt)){
+        setAtt.value = String(clamped);
+      }
+    };
+    if(typeof bindScrubNumber === "function"){
+      bindScrubNumber(attEl, {min: 5, max: 250, step: 1, defaultVal: 15, onChange: applyAtt});
+    }
+    attEl.addEventListener("input", () => applyAtt(attEl.value));
+    attEl.addEventListener("change", () => applyAtt(attEl.value));
+  }
+
+  // 释音 Release 可拖调数值框（60–2000 ms，步进 10，默认 320）
+  const relEl = ptqEl("ptqRelease");
+  if(relEl){
+    const applyRel = ms => {
+      const raw = Number(ms);
+      const clamped = Math.max(60, Math.min(2000, Math.round(isFinite(raw) ? raw : 320)));
+      if(typeof setEnvRelease === "function") setEnvRelease(clamped);
+      saveStagePref("mlab-release", "releaseMs", clamped);
+      const setRel = ptqEl("setRelease");
+      if(setRel && (typeof document === "undefined" || document.activeElement !== setRel)){
+        setRel.value = String(clamped);
+      }
+    };
+    if(typeof bindScrubNumber === "function"){
+      bindScrubNumber(relEl, {min: 60, max: 2000, step: 10, defaultVal: 320, onChange: applyRel});
+    }
+    relEl.addEventListener("input", () => applyRel(relEl.value));
+    relEl.addEventListener("change", () => applyRel(relEl.value));
   }
 
   // 键幅 49 / 61 / 88

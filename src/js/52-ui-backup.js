@@ -88,6 +88,13 @@ function sanitizeQuizStatsValue(v){
   }
 }
 
+function sanitizeClampedInt(v, lo, hi, fallback){
+  if(v === null || v === undefined) return String(fallback);
+  const n = Math.round(Number(String(v).trim()));
+  if(!isFinite(n)) return String(fallback);
+  return String(Math.max(lo, Math.min(hi, n)));
+}
+
 /* 解析并校验；不认识的一律拒绝，不做"尽力而为"的猜测 */
 function parseBackup(text){
   let data;
@@ -120,6 +127,8 @@ function parseBackup(text){
     if(chars > BACKUP_MAX_BYTES) return { ok:false, reason:"备份体积超限" };
     if(k === "mlab-deck") out[k] = sanitizeDeckValue(v);
     else if(k === "mlab-quiz-stats") out[k] = sanitizeQuizStatsValue(v);
+    else if(k === "mlab-attack") out[k] = sanitizeClampedInt(v, 5, 250, 15);
+    else if(k === "mlab-release") out[k] = sanitizeClampedInt(v, 60, 2000, 320);
     else out[k] = v;
   }
   const count = Object.keys(out).length;
