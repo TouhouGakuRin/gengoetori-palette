@@ -35,8 +35,8 @@ const ML = load();
 
 /* ---------- 音色表 ---------- */
 
-test("音色表：八种音色都在，且每种的字段齐全", () => {
-  for(const k of ["grand", "piano", "ep", "harpsi", "organ", "pad", "tri", "sine"]){
+test("音色表：十档主音色与两档兼容音色都在，且每种的字段齐全", () => {
+  for(const k of ["grand", "ep", "harpsi", "organ", "pad", "analog", "fm_ep", "strings", "lead", "sine", "piano", "tri"]){
     const T = ML.TIMBRES[k];
     assert.ok(T, `缺音色 ${k}`);
     assert.ok(T.cn && T.en && T.hint, `${k} 缺名字或说明`);
@@ -54,18 +54,19 @@ test("音色表：分音从基频开始、倍频合法、幅度在 (0, 1]", () =
     for(const [ratio, amp, type] of oscs){
       assert.ok(ratio > 0, `${k} 的分音倍频要大于 0`);
       assert.ok(amp > 0 && amp <= 1, `${k} 的幅度应在 (0, 1]`);
-      assert.ok(["sine", "triangle", "square", "sawtooth"].includes(type), `${k} 波形不认识：${type}`);
+      const validType = ["sine", "triangle", "square", "sawtooth"].includes(type) || String(type).startsWith("wt:");
+      assert.ok(validType, `${k} 波形不认识：${type}`);
     }
   }
 });
 
-test("音色：未知名字回落到三角波，setTimbre 也只认表里的", () => {
-  assert.equal(ML.timbreOf("nope").cn, ML.TIMBRES.tri.cn);
-  assert.equal(ML.timbreName("piano"), "钢琴");
-  ML.setTimbre("piano");
-  assert.equal(ML.timbreName("piano"), "钢琴");
+test("音色：未知名字回落到音乐会三角钢琴，setTimbre 也只认表里的", () => {
+  assert.equal(ML.timbreOf("nope").cn, ML.TIMBRES.grand.cn);
+  assert.equal(ML.timbreName("grand"), ML.TIMBRES.grand.cn);
+  ML.setTimbre("analog");
+  assert.equal(ML.timbreName("analog"), ML.TIMBRES.analog.cn);
   ML.setTimbre("没有这个");
-  assert.equal(ML.timbreOf("tri").cn, "三角波");
+  assert.equal(ML.timbreOf("grand").cn, ML.TIMBRES.grand.cn);
 });
 
 /* ---------- 持久化键 ---------- */
@@ -196,13 +197,14 @@ test("设置面板 v2.0：4 主题、旧主色迁移、syncMap/syncPianoStageThe
     t => { stageTheme = t; }
   );
 
-  // 1) 4 主题与 8 音色清单
+  // 1) 4 主题与 10 档主音色清单
   assert.deepEqual(api.THEME_OPTS.map(x => x.id), ["light", "dark", "slate", "carbon"]);
   assert.deepEqual(api.ACCENTS.map(x => x.id), ["cobalt", "vermilion", "celadon", "ochre"]);
-  assert.equal(api.TIMBRE_ORDER.length, 8);
-  assert.ok(api.TIMBRE_ORDER.includes("grand"));
-  assert.ok(api.TIMBRE_ORDER.includes("harpsi"));
-  assert.ok(api.TIMBRE_ORDER.includes("pad"));
+  assert.equal(api.ACCENTS[0].swatch, "#789ab8");
+  assert.equal(api.TIMBRE_ORDER.length, 10);
+  for(const k of ["grand", "ep", "harpsi", "organ", "pad", "analog", "fm_ep", "strings", "lead", "sine"]){
+    assert.ok(api.TIMBRE_ORDER.includes(k), `TIMBRE_ORDER 应包含 ${k}`);
+  }
 
   // 2) 旧主色迁移
   assert.equal(api.normalizeAccent("ice"), "cobalt");
@@ -422,4 +424,108 @@ test("设置面板 Attack/Release：#setAttack/#setRelease 双向同步 #ptqAtta
   assert.equal(envRel, 320);
   assert.equal(ptqAtk.value, "15");
   assert.equal(ptqRel.value, "320");
+});
+
+test("全局主音量与 10 档音色：applyMasterVolume 三处联动、静音图标切换、#setVol 双击复位与默认音色 grand", () => {
+  LS.clear();
+  const settingsCode = readFileSync(join(jsDir, "51-ui-settings.js"), "utf8");
+  const mkClassList = () => {
+    const s = new Set();
+    return { toggle(c, on){ if(on) s.add(c); else s.delete(c); }, has: c => s.has(c) };
+  };
+  const topWrap = { classList: mkClassList() };
+  const masterVol = { value: "100", style: { setProperty(){} } };
+  const masterVolVal = { textContent: "100%" };
+  const btnMute = { innerHTML: "", title: "", classList: mkClassList(), attrs: {}, setAttribute(k, v){ this.attrs[k] = v; } };
+  const setVol = { value: "100", type: "range", oninput: null, onchange: null, ondblclick: null, style: { setProperty(){} } };
+  const setVolVal = { textContent: "100%" };
+  const ptqVol = { value: "100" };
+  const ptqTimbre = { value: "grand" };
+  const els = {
+    "#topVolWrap": topWrap,
+    "#masterVol": masterVol,
+    "#masterVolVal": masterVolVal,
+    "#btnMute": btnMute,
+    "#setVol": setVol,
+    "#setVolVal": setVolVal,
+    "#ptqVol": ptqVol,
+    "#ptqTimbre": ptqTimbre,
+  };
+  let engVol = 100, engMuted = false, engTimbre = "grand";
+  const storeLog = [];
+  const state = {
+    a4: 440, timbre: "analog", tuning: "et", drone: false,
+    theme: "dark", accent: "cobalt", reverb: 0.2,
+    attackMs: 15, releaseMs: 320, volume: 100, muted: false,
+  };
+  const storeStub = {
+    set(k, v){ state[k] = v; storeLog.push([k, v]); return v; },
+    get(k){ return state[k]; },
+  };
+
+  const api = new Function(
+    "$", "document", "localStorage", "state", "store", "icon",
+    "timbreName", "timbreOf", "setTimbre", "setTuning",
+    "setMasterVolume", "getMasterVolume", "setMuted", "isMuted",
+    "setReverbMix", "getReverbMix", "setEnvAttack", "getEnvAttack", "setEnvRelease", "getEnvRelease",
+    "droneOn", "droneOff", "tonicObj", "renderAll", "uiRegister", "refreshDataPanel",
+    settingsCode + "\nreturn { applyMasterVolume, renderSettings, resetSettings, TIMBRE_GROUPS, TIMBRE_ORDER };"
+  )(
+    sel => els[sel] || null,
+    { documentElement: { dataset: {} }, activeElement: null, querySelector: () => null },
+    localStorageStub,
+    state, storeStub,
+    name => `<svg data-ico="${name}"/>`,
+    k => k, () => ({ hint: "" }), v => { engTimbre = v; }, () => {},
+    v => { engVol = v; return v; }, () => engVol,
+    m => { engMuted = !!m; return engMuted; }, () => engMuted,
+    () => 0.2, () => 0.2, () => 15, () => 15, () => 320, () => 320,
+    () => {}, () => {}, () => ({ pc: 0 }), () => {}, () => {}, () => {}
+  );
+
+  // 1) 10 档主音色分组完整
+  assert.equal(api.TIMBRE_GROUPS.length, 2);
+  assert.deepEqual(api.TIMBRE_GROUPS[0].ids, ["grand", "ep", "harpsi", "organ", "pad"]);
+  assert.deepEqual(api.TIMBRE_GROUPS[1].ids, ["analog", "fm_ep", "strings", "lead", "sine"]);
+
+  // 2) applyMasterVolume 钳制 0..150 并同步顶栏/设置/演奏台
+  api.applyMasterVolume(180, false);
+  assert.equal(engVol, 150);
+  assert.equal(engMuted, false);
+  assert.equal(masterVol.value, "150");
+  assert.equal(setVol.value, "150");
+  assert.equal(ptqVol.value, "150");
+  assert.equal(masterVolVal.textContent, "150%");
+  assert.equal(setVolVal.textContent, "150%");
+  assert.ok(btnMute.innerHTML.includes('data-ico="volume"'));
+  assert.equal(LS.get("mlab-volume"), "150");
+  assert.equal(LS.get("mlab-muted"), "0");
+
+  // 3) 静音切换：图标切 volume-mute，#btnMute 挂 .is-muted，读数显示「静音」
+  api.applyMasterVolume(null, true);
+  assert.equal(engMuted, true);
+  assert.equal(masterVolVal.textContent, "静音");
+  assert.equal(setVolVal.textContent, "静音");
+  assert.ok(btnMute.innerHTML.includes('data-ico="volume-mute"'));
+  assert.equal(btnMute.attrs["aria-pressed"], "true");
+  assert.equal(btnMute.classList.has("is-muted"), true);
+  assert.equal(topWrap.classList.has("is-muted"), true);
+  assert.equal(LS.get("mlab-muted"), "1");
+
+  // 4) #setVol 双击复位 100% 且取消静音，移除 .is-muted
+  api.renderSettings();
+  setVol.ondblclick();
+  assert.equal(engVol, 100);
+  assert.equal(engMuted, false);
+  assert.equal(btnMute.classList.has("is-muted"), false);
+  assert.equal(masterVolVal.textContent, "100%");
+
+  // 5) resetSettings 恢复默认音色 grand 与音量 100%
+  api.applyMasterVolume(60, true);
+  api.resetSettings();
+  assert.equal(engTimbre, "grand");
+  assert.equal(state.timbre, "grand");
+  assert.equal(engVol, 100);
+  assert.equal(engMuted, false);
+  assert.ok(storeLog.some(([k, v]) => k === "volume" && v === 100));
 });

@@ -2,13 +2,14 @@
  * © 2026 TouhouGakurin / 幻歌鸟与风声之乐 · MIT License
  * https://github.com/TouhouGakurin/gengoetori-palette
  */
-/* ---------- 4d. 双向乐器可视化组件（钢琴键盘 / 吉他指板 / 半音条） ---------- */
+/* ---------- 4d. 双向乐器可视化组件（真材质强提示钢琴 / 吉他指板 / 半音条） ---------- */
 
 const GUITAR_STANDARD_TUNING = Object.freeze([64, 59, 55, 50, 45, 40]); // e4 B3 G3 D3 A2 E2
 const GUITAR_STRING_NAMES = Object.freeze(["e", "B", "G", "D", "A", "E"]);
 const GUITAR_FRET_COUNT = 15;
 const GUITAR_INLAY_FRETS = Object.freeze([3, 5, 7, 9, 12, 15]);
 const PIANO_BLACK_PCS = Object.freeze([1, 3, 6, 8, 10]);
+const CHORD_ROLE_LABELS = Object.freeze(["根", "3音", "5音", "7音", "9音", "11音", "13音"]);
 
 // 黑键相对左右白键接缝的真实视觉偏移（以单白键宽为单位）
 const PIANO_BLACK_OFFSET = Object.freeze({
@@ -22,6 +23,7 @@ const PIANO_BLACK_OFFSET = Object.freeze({
 const _mountedInstruments = new Set();
 const _containerCtx = typeof WeakMap === "function" ? new WeakMap() : null;
 let _lastInstrumentCtx = null;
+let _livePillTimer = 0;
 
 function _normPc(v){
   const n = Math.round(Number(v));
@@ -57,7 +59,7 @@ function _resolveContainer(container){
 /* 归一化乐理模型：供钢琴、吉他、半音条三种视图共享 */
 function buildInstrumentModel(opts){
   const o = opts || {};
-  const modeObj = o.modeObj || (typeof activeMode === "function" ? activeMode() : { id: "ionian", pcs: [0, 2, 4, 5, 7, 9, 11] });
+  const modeObj = o.modeObj || (typeof activeMode === "function" ? activeMode() : { id: "ion", pcs: [0, 2, 4, 5, 7, 9, 11] });
   const tonic = o.tonic || (typeof tonicObj === "function" ? tonicObj() : { pc: 0, li: 0, acc: 0 });
   const tonicPc = _normPc(tonic.pc);
   const pcs = Array.isArray(modeObj.pcs) ? modeObj.pcs : [0, 2, 4, 5, 7, 9, 11];
@@ -88,25 +90,67 @@ function buildInstrumentModel(opts){
 
   const pcInfo = new Map();
   for(let i = 0; i < pcs.length; i++){
-    const abs = _normPc(tonicPc + pcs[i]);
+    const rel = pcs[i];
+    const abs = _normPc(tonicPc + rel);
     if(!pcInfo.has(abs)){
       const s = sp[i] || { name: _fallbackChromName(abs), roman: String(i + 1) };
+      const isTonic = i === 0;
+      const isChar = charPcSet.has(abs);
+      const isDom = !isTonic && rel === 7;
+      const isSub = !isTonic && rel === 5;
+      let roleKind = "scale";
+      let roleLabel = "";
+      if(isTonic){ roleKind = "tonic"; roleLabel = "主"; }
+      else if(isChar){ roleKind = "char"; roleLabel = "特征"; }
+      else if(isDom){ roleKind = "dom"; roleLabel = "属"; }
+      else if(isSub){ roleKind = "sub"; roleLabel = "下属"; }
       pcInfo.set(abs, {
         degIdx: i,
-        relPc: pcs[i],
+        relPc: rel,
         absPc: abs,
         roman: s.roman,
         name: s.name,
-        isTonic: i === 0,
-        isChar: charPcSet.has(abs),
+        isTonic,
+        isChar,
+        isDom,
+        isSub,
+        roleKind,
+        roleLabel,
       });
     }
   }
 
   const chordPcSet = new Set();
+  const chordRoleMap = new Map();
+  if(o.chordMap){
+    if(o.chordMap instanceof Map){
+      o.chordMap.forEach((lbl, k) => {
+        if(isFinite(Number(k))){
+          const pc = _normPc(k);
+          chordPcSet.add(pc);
+          chordRoleMap.set(pc, String(lbl));
+        }
+      });
+    } else if(typeof o.chordMap === "object"){
+      Object.keys(o.chordMap).forEach(k => {
+        if(isFinite(Number(k))){
+          const pc = _normPc(k);
+          chordPcSet.add(pc);
+          chordRoleMap.set(pc, String(o.chordMap[k]));
+        }
+      });
+    }
+  }
   if(o.chordPcs){
     const arr = Array.isArray(o.chordPcs) ? o.chordPcs : Array.from(o.chordPcs);
-    arr.forEach(v => { if(isFinite(Number(v))) chordPcSet.add(_normPc(v)); });
+    arr.forEach((v, idx) => {
+      if(!isFinite(Number(v))) return;
+      const pc = _normPc(v);
+      chordPcSet.add(pc);
+      if(!chordRoleMap.has(pc) && idx < CHORD_ROLE_LABELS.length){
+        chordRoleMap.set(pc, CHORD_ROLE_LABELS[idx]);
+      }
+    });
   }
 
   const activeMidiSet = new Set();
@@ -123,6 +167,7 @@ function buildInstrumentModel(opts){
     pcInfo,
     charPcSet,
     chordPcSet,
+    chordRoleMap,
     activeMidiSet,
     octShift: isFinite(Number(o.octShift)) ? Math.round(Number(o.octShift))
       : (isFinite(Number(o.oct)) ? Math.round(Number(o.oct)) * 12 : 0),
@@ -212,43 +257,64 @@ function _ensureInstrumentStyles(){
   const style = document.createElement("style");
   style.id = "inst-ui-styles";
   style.textContent = [
-    ".inst-piano{position:relative;width:100%;height:142px;user-select:none;touch-action:none;border-radius:10px;background:var(--panel2);border:1px solid var(--line);overflow:hidden}",
-    ".inst-piano .pk{position:absolute;top:0;box-sizing:border-box;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;cursor:pointer;outline:none;transition:transform .08s,background-color .1s,border-color .1s,box-shadow .1s}",
-    ".inst-piano .pk.white{height:100%;padding-bottom:7px;background:var(--panel);border-right:1px solid var(--line);color:var(--dim);z-index:1}",
-    ".inst-piano .pk.white:last-of-type{border-right:none}",
-    ".inst-piano .pk.white.in{background:var(--panel2);color:var(--txt)}",
-    ".inst-piano .pk.white.chord{background:var(--accent-soft);box-shadow:inset 0 -3px 0 var(--accent)}",
-    ".inst-piano .pk.white.tonic{box-shadow:inset 0 -4px 0 var(--accent)}",
-    ".inst-piano .pk.black{height:61%;padding-bottom:6px;background:#161a24;border:1px solid var(--line);border-top:none;border-radius:0 0 6px 6px;color:#9aa3b5;z-index:3;box-shadow:0 3px 6px rgba(0,0,0,.35)}",
-    ".inst-piano .pk.black.in{background:#242b3b;color:#eef2fa;border-color:var(--accent-line)}",
-    ".inst-piano .pk.black.chord{background:#23374f;border-color:var(--accent)}",
-    ".inst-piano .pk.black.tonic{border-color:var(--accent);box-shadow:0 3px 8px rgba(0,0,0,.4),inset 0 -3px 0 var(--accent)}",
-    ".inst-piano .pk:hover,.inst-piano .pk.hl{transform:translateY(2px);border-color:var(--accent)}",
-    ".inst-piano .pk.hl{background:var(--accent-soft);color:var(--accent)}",
-    ".inst-piano .pk.black.hl{background:var(--accent);color:var(--bg)}",
-    ".inst-piano .pk.active,.inst-piano .pk.pressed{transform:translateY(3px);background:var(--accent);color:var(--bg)}",
+    ".inst-piano{position:relative;width:100%;height:157px;padding-top:3px;user-select:none;touch-action:none;border-radius:8px;background:#1a1816;border:1px solid var(--line-strong, var(--line));overflow:hidden;box-shadow:inset 0 2px 6px rgba(0,0,0,.35)}",
+    ".inst-felt{position:absolute;top:0;left:0;right:0;height:3px;background:#6e1722;z-index:5;pointer-events:none}",
+    ".inst-piano .pk{position:absolute;top:3px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;cursor:pointer;outline:none;transition:transform .07s,background-color .1s,border-color .1s,box-shadow .1s}",
+    ".inst-piano .inst-wk{height:154px;padding:0 2px 9px;background:linear-gradient(180deg,#fcf8f0 0%,#efe7d6 100%);border-right:1px solid #cbc0ad;border-bottom:4px solid #d4c8b2;color:#28201b;z-index:1}",
+    ".inst-piano .inst-wk:last-of-type{border-right:none}",
+    ".inst-piano .inst-wk.out{background:#8c857b;border-bottom-color:#726c63;color:#2e2924}",
+    "html[data-theme='light'] .inst-piano .inst-wk.out{background:#dfd7c8;border-bottom-color:#c9bfa9;color:#6e6256}",
+    ".inst-piano .inst-wk.out .k-note{opacity:.35}",
+    ".inst-piano .inst-bk{height:96px;padding:0 1px 8px;background:linear-gradient(180deg,#332f2c 0%,#1c1917 86%);border:1px solid #12100f;border-top:none;border-bottom:5px solid #0e0c0b;border-radius:0 0 5px 5px;color:#faf4e8;z-index:3;box-shadow:0 3px 6px rgba(0,0,0,.45)}",
+    ".inst-piano .inst-bk.out{background:#23211f;border-bottom-width:3px;color:#8e867c;box-shadow:0 2px 4px rgba(0,0,0,.3)}",
+    ".inst-piano .inst-bk.out .k-note{opacity:.22}",
+    ".inst-piano .k-badges{display:flex;flex-direction:column;align-items:center;gap:2px;margin-bottom:3px;pointer-events:none}",
+    ".inst-piano .k-badge{display:inline-block;font-size:10.5px;font-weight:700;line-height:1.15;padding:1px 4px;border-radius:3px;letter-spacing:.2px;white-space:nowrap}",
+    ".inst-piano .inst-bk .k-badge{font-size:9px;padding:1px 3px}",
+    ".inst-piano .k-badge-tonic{background:#7a2e3a;color:#fffaf0}",
+    ".inst-piano .k-badge-char{background:#c46216;color:#fffaf0}",
+    ".inst-piano .k-badge-dom{background:rgba(181,138,58,.22);color:#7a5414}",
+    ".inst-piano .inst-bk .k-badge-dom{background:rgba(207,169,104,.24);color:#f3d296}",
+    ".inst-piano .k-badge-sub{background:rgba(79,131,118,.20);color:#265b4e}",
+    ".inst-piano .inst-bk .k-badge-sub{background:rgba(104,153,139,.25);color:#a8ddd0}",
+    ".inst-piano .k-badge-chord{background:#28201b;color:#fcf8f0;border:1px solid #7a2e3a}",
+    ".inst-piano .inst-bk .k-badge-chord{background:#faf4e8;color:#1c1917;border:1px solid #c46216}",
+    ".inst-piano .k-deg{font-size:13px;font-weight:700;line-height:1.1;color:#5a4a3f;margin-bottom:2px;pointer-events:none}",
+    ".inst-piano .inst-bk .k-deg{font-size:10.5px;color:#d6cdc0}",
+    ".inst-piano .inst-wk.char .k-deg{color:#b8540e}",
+    ".inst-piano .inst-bk.char .k-deg{color:#ffb86b}",
+    ".inst-piano .inst-wk.tonic .k-deg{color:#7a2e3a}",
+    ".inst-piano .inst-bk.tonic .k-deg{color:#f6b2bc}",
+    ".inst-piano .k-note{font-size:15px;font-weight:750;line-height:1.1;font-variant-numeric:tabular-nums;pointer-events:none}",
+    ".inst-piano .inst-bk .k-note{font-size:12.5px;font-weight:700}",
+    ".inst-piano .k-bar{position:absolute;left:0;right:0;bottom:0;height:4px;pointer-events:none;background:#8d755a}",
+    ".inst-piano .pk.tonic .k-bar{background:#7a2e3a}",
+    ".inst-piano .pk.char .k-bar{background:#c46216}",
+    ".inst-piano .pk.fn-dom .k-bar{background:#b58a3a}",
+    ".inst-piano .pk.fn-sub .k-bar{background:#4f8376}",
+    ".inst-piano .pk.chord .k-bar{background:#7a2e3a}",
+    ".inst-piano .pk:hover,.inst-piano .pk.hl{border-color:#c23b22}",
+    ".inst-piano .inst-wk.hl{background:linear-gradient(180deg,#fff3d6 0%,#f7cf86 100%)}",
+    ".inst-piano .inst-bk.hl{background:linear-gradient(180deg,#6e3a28 0%,#452216 90%);border-color:#f3b562}",
+    ".inst-piano .inst-wk.is-pressed,.inst-piano .inst-wk.active,.inst-piano .inst-wk.pressed{background:linear-gradient(180deg,#ffe2ad 0%,#f39c3d 100%);border:2.5px solid #c23b22;border-bottom-width:2px;box-shadow:inset 0 4px 8px rgba(70,20,8,.28);color:#2a1206;transform:translateY(2px);z-index:2}",
+    ".inst-piano .inst-wk.is-pressed .k-note,.inst-piano .inst-wk.is-pressed .k-deg{opacity:1;color:#2a1206}",
+    ".inst-piano .inst-bk.is-pressed,.inst-piano .inst-bk.active,.inst-piano .inst-bk.pressed{background:linear-gradient(180deg,#e86a38 0%,#b53518 90%);border:2px solid #ffd894;border-bottom-width:2px;box-shadow:inset 0 3px 6px rgba(40,10,4,.35);color:#fffaf0;transform:translateY(2px);z-index:4}",
+    ".inst-piano .inst-bk.is-pressed .k-note,.inst-piano .inst-bk.is-pressed .k-deg{opacity:1;color:#fffaf0}",
+    ".inst-piano .pk.is-oct-wrap{box-shadow:inset 0 0 0 2px #ffd894,inset 0 4px 8px rgba(70,20,8,.28)}",
     ".inst-piano .pk:focus-visible{box-shadow:inset 0 0 0 2px var(--accent)}",
-    ".inst-piano .pk-badge{font-size:9px;font-weight:700;line-height:1;padding:2px 4px;border-radius:4px;background:var(--accent);color:var(--bg);margin-bottom:3px}",
-    ".inst-piano .pk-char-dot{width:6px;height:6px;border-radius:999px;background:var(--warm);margin-bottom:3px;box-shadow:0 0 0 1px rgba(0,0,0,.25)}",
-    ".inst-piano .pk-chord-dot{width:5px;height:5px;border-radius:999px;border:1.5px solid var(--accent);margin-bottom:2px}",
-    ".inst-piano .pk-deg{font-size:9.5px;font-weight:700;color:var(--accent);line-height:1.1}",
-    ".inst-piano .pk.active .pk-deg,.inst-piano .pk.pressed .pk-deg{color:var(--bg)}",
-    ".inst-piano .pk-nm{font-size:10.5px;font-weight:600;line-height:1.15;font-variant-numeric:tabular-nums}",
-    ".inst-piano .pk.black .pk-nm{font-size:9.5px}",
-    ".inst-piano .pk:not(.in) .pk-nm{opacity:.42}",
-    ".inst-guitar{width:100%;overflow-x:auto;border-radius:10px;border:1px solid var(--line);background:var(--panel2);padding:6px 4px}",
+    ".inst-guitar{width:100%;overflow-x:auto;border-radius:8px;border:1px solid var(--line);background:var(--panel2);padding:6px 4px}",
     ".inst-guitar svg{display:block;width:100%;height:auto;min-width:620px;user-select:none;touch-action:none}",
     ".inst-guitar .gf-note{cursor:pointer;outline:none}",
-    ".inst-guitar .gf-note .gf-dot{transition:r .08s,fill .1s,stroke .1s,opacity .1s}",
+    ".inst-guitar .gf-note .gf-dot{transition:fill .1s,stroke .1s,opacity .1s}",
     ".inst-guitar .gf-note.out .gf-dot{opacity:0}",
-    ".inst-guitar .gf-note.out:hover .gf-dot,.inst-guitar .gf-note.out.hl .gf-dot,.inst-guitar .gf-note.out.active .gf-dot{opacity:.55}",
-    ".inst-guitar .gf-note.hl .gf-dot,.inst-guitar .gf-note.active .gf-dot,.inst-guitar .gf-note.pressed .gf-dot{fill:var(--accent);stroke:var(--txt);stroke-width:2}",
-    ".inst-guitar .gf-note.hl .gf-txt,.inst-guitar .gf-note.active .gf-txt,.inst-guitar .gf-note.pressed .gf-txt{fill:var(--bg)}",
+    ".inst-guitar .gf-note.out:hover .gf-dot,.inst-guitar .gf-note.out.hl .gf-dot,.inst-guitar .gf-note.out.active .gf-dot,.inst-guitar .gf-note.out.is-pressed .gf-dot{opacity:.85}",
+    ".inst-guitar .gf-note.hl .gf-dot,.inst-guitar .gf-note.active .gf-dot,.inst-guitar .gf-note.pressed .gf-dot,.inst-guitar .gf-note.is-pressed .gf-dot{fill:#e86a38;stroke:#ffd894;stroke-width:2.4}",
+    ".inst-guitar .gf-note.hl .gf-txt,.inst-guitar .gf-note.active .gf-txt,.inst-guitar .gf-note.pressed .gf-txt,.inst-guitar .gf-note.is-pressed .gf-txt{fill:#fffaf0}",
     ".inst-guitar .gf-note:focus-visible .gf-dot{stroke:var(--accent);stroke-width:2.5}",
     ".inst-strip .cell.char{border-color:var(--warm)}",
     ".inst-strip .cell.chord{box-shadow:inset 0 0 0 1.5px var(--accent)}",
-    ".inst-strip .cell.hl,.inst-strip .cell.active,.inst-strip .cell.pressed{background:var(--accent);border-color:var(--accent);color:var(--bg);transform:translateY(-2px)}",
-    ".inst-strip .cell.hl .deg,.inst-strip .cell.hl .nm,.inst-strip .cell.active .deg,.inst-strip .cell.active .nm{color:var(--bg)}",
+    ".inst-strip .cell.hl,.inst-strip .cell.active,.inst-strip .cell.pressed,.inst-strip .cell.is-pressed{background:linear-gradient(180deg,#ffe2ad 0%,#f39c3d 100%);border-color:#c23b22;color:#2a1206;transform:translateY(-2px);opacity:1}",
+    ".inst-strip .cell.hl .deg,.inst-strip .cell.hl .nm,.inst-strip .cell.active .deg,.inst-strip .cell.active .nm,.inst-strip .cell.is-pressed .deg,.inst-strip .cell.is-pressed .nm{color:#2a1206}",
   ].join("\n");
   document.head.appendChild(style);
 }
@@ -263,7 +329,10 @@ function _renderPianoMarkup(model, opts){
     const inS = !!info;
     const isTonic = !!(info && info.isTonic);
     const isChar = !!(info && info.isChar);
+    const isDom = !!(info && info.isDom);
+    const isSub = !!(info && info.isSub);
     const isChord = model.chordPcSet.has(k.pc);
+    const chordRole = model.chordRoleMap.get(k.pc) || "";
     const isActive = model.activeMidiSet.has(k.midi);
     const nm = inS ? info.name : _fallbackChromName(k.pc);
     const dispNm = k.pc === 0 ? `${nm}${k.oct}` : nm;
@@ -272,22 +341,42 @@ function _renderPianoMarkup(model, opts){
 
     const cls = [
       "pk",
-      k.isBlack ? "black" : "white",
-      inS ? "in" : "",
+      k.isBlack ? "inst-bk black" : "inst-wk white",
+      inS ? "in" : "out",
       isTonic ? "tonic" : "",
       isChar ? "char" : "",
+      isDom ? "fn-dom" : "",
+      isSub ? "fn-sub" : "",
       isChord ? "chord" : "",
-      isActive ? "active" : "",
+      isActive ? "active is-pressed" : "",
     ].filter(Boolean).join(" ");
 
-    const aria = `${nm}${k.oct}` + (isTonic ? " 主音" : "") + (isChar ? " 特征音" : "") + (inS ? ` ${deg}` : " 调外音");
+    const badges = [];
+    if(inS && info.roleLabel){
+      const bCls = info.roleKind === "tonic"
+        ? "k-badge k-badge-tonic pk-badge"
+        : (info.roleKind === "char"
+          ? "k-badge k-badge-char pk-char-dot"
+          : (info.roleKind === "dom" ? "k-badge k-badge-dom" : "k-badge k-badge-sub"));
+      badges.push(`<span class="${bCls}">${_instEscape(info.roleLabel)}</span>`);
+    }
+    if(chordRole){
+      badges.push(`<span class="k-badge k-badge-chord">${_instEscape(chordRole)}</span>`);
+    }
+
+    const aria = `${nm}${k.oct}`
+      + (isTonic ? " 主音" : "")
+      + (isChar ? " 特征音" : "")
+      + (isDom ? " 属音" : "")
+      + (isSub ? " 下属音" : "")
+      + (chordRole ? ` 和弦${chordRole}` : "")
+      + (inS ? ` ${deg}` : " 调外音");
     const style = `left:${k.leftPct.toFixed(4)}%;width:${k.widthPct.toFixed(4)}%`;
     const inner = [
-      isTonic ? '<span class="pk-badge">主</span>' : "",
-      isChar ? '<span class="pk-char-dot" title="特征音"></span>' : "",
-      isChord && !isTonic ? '<span class="pk-chord-dot" title="和弦音"></span>' : "",
-      inS && !k.isBlack ? `<span class="pk-deg">${_instEscape(deg)}</span>` : "",
-      `<span class="pk-nm">${_instEscape(dispNm)}</span>`,
+      badges.length ? `<span class="k-badges">${badges.join("")}</span>` : "",
+      inS ? `<span class="k-deg">${_instEscape(deg)}</span>` : "",
+      `<span class="k-note">${_instEscape(dispNm)}</span>`,
+      inS ? '<span class="k-bar" aria-hidden="true"></span>' : "",
     ].join("");
 
     const html = `<div class="${cls}" style="${style}" tabindex="0" role="button" data-midi="${k.midi}" data-pc="${k.pc}" data-key-type="${k.isBlack ? "black" : "white"}" aria-label="${_instEscape(aria)}" title="${_instEscape(nm + k.oct)} · ${hz.toFixed(2)} Hz">${inner}</div>`;
@@ -295,7 +384,7 @@ function _renderPianoMarkup(model, opts){
     else whites.push(html);
   }
 
-  return `<div class="inst-piano" role="group" aria-label="交互式钢琴键盘">${whites.join("")}${blacks.join("")}</div>`;
+  return `<div class="inst-piano" role="group" aria-label="交互式钢琴键盘"><div class="inst-felt" aria-hidden="true"></div>${whites.join("")}${blacks.join("")}</div>`;
 }
 
 function _renderGuitarMarkup(model, opts){
@@ -315,10 +404,8 @@ function _renderGuitarMarkup(model, opts){
   const nutX = padL;
 
   const parts = [];
-  // 指板底板
   parts.push(`<rect x="${nutX}" y="${boardTop}" width="${frets * fretW}" height="${boardBot - boardTop}" rx="4" fill="var(--panel)" stroke="var(--line)" stroke-width="1"/>`);
 
-  // 品记点（3 / 5 / 7 / 9 / 12 双点 / 15）
   for(const f of GUITAR_INLAY_FRETS){
     if(f > frets) continue;
     const cx = nutX + (f - 0.5) * fretW;
@@ -334,16 +421,13 @@ function _renderGuitarMarkup(model, opts){
     parts.push(`<text x="${cx}" y="${H - 6}" text-anchor="middle" font-size="10" fill="var(--dim2)" font-family="ui-monospace,Consolas,monospace">${f}</text>`);
   }
 
-  // 品丝 1..frets
   for(let f = 1; f <= frets; f++){
     const x = nutX + f * fretW;
     parts.push(`<line x1="${x}" y1="${boardTop}" x2="${x}" y2="${boardBot}" stroke="var(--line)" stroke-width="1.2"/>`);
   }
 
-  // 琴枕（Nut）
   parts.push(`<rect class="gf-nut" x="${nutX - 3}" y="${boardTop}" width="5" height="${boardBot - boardTop}" rx="1.5" fill="var(--dim)"/>`);
 
-  // 6 根琴弦（高音 e 在最上，低音 E 在最下）
   for(let s = 0; s < strCount; s++){
     const y = padT + s * strGap;
     const sw = (1.0 + s * 0.28).toFixed(2);
@@ -351,7 +435,6 @@ function _renderGuitarMarkup(model, opts){
     parts.push(`<text x="12" y="${y + 4}" text-anchor="middle" font-size="11" font-weight="600" fill="var(--dim)">${_instEscape(matrix[s].stringName)}</text>`);
   }
 
-  // 弦 × 品交互音位节点
   for(const row of matrix){
     const y = padT + row.stringIndex * strGap;
     for(const cell of row.frets){
@@ -372,7 +455,7 @@ function _renderGuitarMarkup(model, opts){
         isTonic ? "tonic" : "",
         isChar ? "char" : "",
         isChord ? "chord" : "",
-        isActive ? "active" : "",
+        isActive ? "active is-pressed" : "",
       ].filter(Boolean).join(" ");
 
       let fill = "var(--panel2)";
@@ -451,7 +534,7 @@ function _renderStripMarkup(model){
       isBlack ? "black" : "",
       isChar ? "char" : "",
       isChord ? "chord" : "",
-      isActive ? "active" : "",
+      isActive ? "active is-pressed" : "",
     ].filter(Boolean).join(" ");
 
     cells.push(
@@ -462,6 +545,151 @@ function _renderStripMarkup(model){
     );
   }
   return `<div class="strip inst-strip" role="group" aria-label="半音音级条">${cells.join("")}</div>`;
+}
+
+function _chromNameForPref(pc, flat){
+  const idx = _normPc(pc);
+  if(flat){
+    if(typeof CHROM_FLAT !== "undefined" && CHROM_FLAT[idx]) return CHROM_FLAT[idx];
+    return ["C","Db","D","Eb","E","F","Gb","G","Ab","A","Bb","B"][idx] || "C";
+  }
+  if(typeof CHROM_SHARP !== "undefined" && CHROM_SHARP[idx]) return CHROM_SHARP[idx];
+  return ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"][idx] || "C";
+}
+
+/* 格式化实时弹奏胶囊文案（单音显示真实八度音名+级数属性，多音调用 identifyChord） */
+function _formatLivePillText(midis, model){
+  if(!midis || !midis.length) return "";
+  const sorted = midis.slice().sort((a, b) => a - b);
+  const flat = (typeof state !== "undefined" && state && state.accPref) ? state.accPref !== "sharp" : true;
+  const noteLabel = m => {
+    const pc = _normPc(m);
+    const oct = Math.floor(m / 12) - 1;
+    const info = model && model.pcInfo ? model.pcInfo.get(pc) : null;
+    const nm = info ? info.name : _chromNameForPref(pc, flat);
+    return nm + oct;
+  };
+  if(sorted.length === 1){
+    const m = sorted[0];
+    const pc = _normPc(m);
+    const info = model && model.pcInfo ? model.pcInfo.get(pc) : null;
+    const nmOct = noteLabel(m);
+    if(!info) return `正在发声：${nmOct}（调外音）`;
+    let attr = "";
+    if(info.isTonic) attr = "（主音）";
+    else if(info.isChar) attr = "（特征音）";
+    else if(info.isDom) attr = "（属音）";
+    else if(info.isSub) attr = "（下属音）";
+    return `正在发声：${nmOct} · ${info.roman}${attr}`;
+  }
+  const names = sorted.map(noteLabel).join(" ");
+  if(typeof identifyChord === "function"){
+    try{
+      const id = identifyChord(sorted, model && model.tonic ? model.tonic.pc : 0, { flat });
+      if(id && id.symbol){
+        const degPart = id.degrees ? ` · ${id.degrees}` : "";
+        return `实时和弦：${id.symbol}${degPart}（${names}）`;
+      }
+    }catch(_){}
+  }
+  return `正在发声：${names}`;
+}
+
+function _updateLivePill(midis, model, opts){
+  const o = opts || {};
+  const pill = o.livePillEl
+    || (typeof document !== "undefined" ? document.getElementById("instLivePill") : null);
+  const text = _formatLivePillText(midis, model);
+  if(!pill) return text;
+
+  if(_livePillTimer && typeof clearTimeout === "function"){
+    clearTimeout(_livePillTimer);
+    _livePillTimer = 0;
+  }
+  if(pill.dataset && pill.dataset.defaultText == null){
+    pill.dataset.defaultText = pill.textContent || "";
+  }
+  if(text){
+    pill.textContent = text;
+    if(pill.classList) pill.classList.add("is-live");
+    return text;
+  }
+  const restore = () => {
+    _livePillTimer = 0;
+    if(pill.classList) pill.classList.remove("is-live");
+    if(pill.dataset && pill.dataset.defaultText != null){
+      pill.textContent = pill.dataset.defaultText;
+    }
+  };
+  if(o.immediate || typeof setTimeout !== "function") restore();
+  else _livePillTimer = setTimeout(restore, 900);
+  return text;
+}
+
+/* 实时同步外接 MIDI / 鼠标按下的活跃音高（支持 piano / guitar / strip 与跨八度折返点亮） */
+function setInstrumentLiveMidis(container, midis, opts){
+  const o = opts || {};
+  const list = Array.isArray(midis)
+    ? midis.map(Number).filter(isFinite).map(n => Math.round(n))
+    : (midis && typeof midis[Symbol.iterator] === "function"
+      ? Array.from(midis).map(Number).filter(isFinite).map(n => Math.round(n))
+      : []);
+
+  const targets = [];
+  if(container){
+    const box = _resolveContainer(container);
+    if(box) targets.push(box);
+  } else {
+    _mountedInstruments.forEach(box => {
+      if(typeof document !== "undefined" && box && box.isConnected === false){
+        _mountedInstruments.delete(box);
+        return;
+      }
+      targets.push(box);
+    });
+  }
+
+  let exactMatched = 0;
+  let wrappedMatched = 0;
+  let activeModel = _lastInstrumentCtx ? _lastInstrumentCtx.model : null;
+
+  for(const box of targets){
+    if(!box || typeof box.querySelectorAll !== "function") continue;
+    const ctx = (_containerCtx && _containerCtx.get(box)) || _lastInstrumentCtx;
+    if(ctx && ctx.model) activeModel = ctx.model;
+
+    // 清除旧按下态
+    box.querySelectorAll("[data-midi]").forEach(el => {
+      if(el.classList){
+        el.classList.remove("is-pressed");
+        el.classList.remove("is-oct-wrap");
+      }
+    });
+
+    for(const m of list){
+      const exact = box.querySelectorAll(`[data-midi="${m}"]`);
+      if(exact && exact.length){
+        exact.forEach(el => {
+          if(el.classList) el.classList.add("is-pressed");
+          exactMatched++;
+        });
+      } else {
+        // 超出当前可见八度时折返点亮同音高类琴键，确保任意八度 MIDI 弹奏都有醒目反馈
+        const pc = _normPc(m);
+        const wrapped = box.querySelectorAll(`[data-pc="${pc}"]`);
+        wrapped.forEach(el => {
+          if(el.classList){
+            el.classList.add("is-pressed");
+            el.classList.add("is-oct-wrap");
+          }
+          wrappedMatched++;
+        });
+      }
+    }
+  }
+
+  const pillText = _updateLivePill(list, activeModel, o);
+  return { exactMatched, wrappedMatched, pillText };
 }
 
 /* 高亮指定容器内的所有匹配 MIDI 节点；midi == null 且 !on 时清除全部高亮 */
@@ -511,14 +739,12 @@ function _syncStaffFromInstrument(staffEl, midi, on, model){
   const m = Math.round(Number(midi));
   if(!isFinite(m)) return 0;
 
-  // 1. 优先精确 data-midi 匹配
   const exact = staffEl.querySelectorAll(`[data-midi="${m}"]`);
   if(exact && exact.length){
     exact.forEach(el => el.classList && el.classList.toggle("hl", flag));
     return exact.length;
   }
 
-  // 2. 否则按当前音阶的音级索引 data-gi 映射
   if(!model || !model.pcs) return 0;
   const pc = _normPc(m);
   const info = model.pcInfo.get(pc);
@@ -625,10 +851,12 @@ function renderInstrumentStrip(container, opts){
     mode,
     model,
     staffEl,
+    livePillEl: o.livePillEl || null,
     onPlayMidi: typeof o.onPlayMidi === "function" ? o.onPlayMidi : null,
     onHoverMidi: typeof o.onHoverMidi === "function" ? o.onHoverMidi : null,
     gliding: false,
     lastHoverEl: null,
+    heldSoundMidi: null,
   };
   if(_containerCtx) _containerCtx.set(box, ctx);
   _lastInstrumentCtx = ctx;
@@ -645,10 +873,24 @@ function renderInstrumentStrip(container, opts){
       ? target.closest("[data-midi]")
       : null;
 
+    const releaseHeldSound = c => {
+      if(c.heldSoundMidi != null){
+        if(typeof liveNoteOff === "function"){
+          try{ liveNoteOff(c.heldSoundMidi); }catch(_){}
+        }
+        c.heldSoundMidi = null;
+      }
+    };
+
     const triggerPlay = (el, c) => {
       const midi = Number(el.dataset.midi);
       if(!isFinite(midi)) return;
-      if(el.classList) el.classList.add("pressed");
+      releaseHeldSound(c);
+      if(el.classList){
+        el.classList.add("pressed");
+        el.classList.add("is-pressed");
+      }
+      _updateLivePill([midi], c.model, { livePillEl: c.livePillEl });
       const meta = {
         mode: c.mode,
         pc: _normPc(midi),
@@ -656,8 +898,15 @@ function renderInstrumentStrip(container, opts){
         fret: el.dataset.fret != null ? Number(el.dataset.fret) : null,
         el,
       };
-      if(c.onPlayMidi) c.onPlayMidi(midi, meta);
-      else _defaultPlayMidi(midi, c.model);
+      if(c.onPlayMidi){
+        c.onPlayMidi(midi, meta);
+      } else if(typeof liveNoteOn === "function"){
+        const playM = midi + (c.model ? c.model.octShift : 0);
+        c.heldSoundMidi = playM;
+        try{ liveNoteOn(playM, 0.85, { source: "instrument" }); }catch(_){ _defaultPlayMidi(midi, c.model); }
+      } else {
+        _defaultPlayMidi(midi, c.model);
+      }
     };
 
     const triggerHover = (el, on, c) => {
@@ -677,10 +926,18 @@ function renderInstrumentStrip(container, opts){
 
     const releaseGlide = () => {
       const c = getCtx();
+      const wasGliding = c.gliding;
       c.gliding = false;
+      releaseHeldSound(c);
       if(typeof box.querySelectorAll === "function"){
-        box.querySelectorAll(".pressed").forEach(el => el.classList && el.classList.remove("pressed"));
+        box.querySelectorAll(".pressed, .is-pressed").forEach(el => {
+          if(el.classList){
+            el.classList.remove("pressed");
+            el.classList.remove("is-pressed");
+          }
+        });
       }
+      if(wasGliding) _updateLivePill([], c.model, { livePillEl: c.livePillEl });
     };
 
     box.addEventListener("pointerdown", e => {
@@ -697,7 +954,10 @@ function renderInstrumentStrip(container, opts){
       const c = getCtx();
       if(el === c.lastHoverEl) return;
       if(c.lastHoverEl){
-        if(c.lastHoverEl.classList) c.lastHoverEl.classList.remove("pressed");
+        if(c.lastHoverEl.classList){
+          c.lastHoverEl.classList.remove("pressed");
+          c.lastHoverEl.classList.remove("is-pressed");
+        }
         triggerHover(c.lastHoverEl, false, c);
       }
       c.lastHoverEl = el;
@@ -710,7 +970,10 @@ function renderInstrumentStrip(container, opts){
     box.addEventListener("pointerleave", () => {
       const c = getCtx();
       if(c.lastHoverEl){
-        if(c.lastHoverEl.classList) c.lastHoverEl.classList.remove("pressed");
+        if(c.lastHoverEl.classList){
+          c.lastHoverEl.classList.remove("pressed");
+          c.lastHoverEl.classList.remove("is-pressed");
+        }
         triggerHover(c.lastHoverEl, false, c);
         c.lastHoverEl = null;
       }
@@ -732,7 +995,14 @@ function renderInstrumentStrip(container, opts){
       const c = getCtx();
       triggerPlay(el, c);
       if(typeof setTimeout === "function"){
-        setTimeout(() => { if(el.classList) el.classList.remove("pressed"); }, 160);
+        setTimeout(() => {
+          releaseHeldSound(c);
+          if(el.classList){
+            el.classList.remove("pressed");
+            el.classList.remove("is-pressed");
+          }
+          _updateLivePill([], c.model, { livePillEl: c.livePillEl });
+        }, 220);
       }
     });
   }
@@ -742,6 +1012,7 @@ function renderInstrumentStrip(container, opts){
     container: box,
     model,
     highlightMidi(midi, on){ return highlightInstrumentMidi(box, midi, on); },
+    setLiveMidis(midis, liveOpts){ return setInstrumentLiveMidis(box, midis, liveOpts); },
     clearHighlights(){ return highlightInstrumentMidi(box, null, false); },
     destroy(){
       _mountedInstruments.delete(box);

@@ -454,6 +454,10 @@ function deckExpand(open){
   deck.expanded = next;
   const dock = deckEl("deckDock");
   if(dock && dock.classList) dock.classList.toggle("is-expanded", next);
+  if(typeof document !== "undefined" && document.body && document.body.classList){
+    document.body.classList.toggle("deck-expanded", next);
+  }
+  if(typeof syncPinnedStageMetrics === "function") syncPinnedStageMetrics();
   const btn = deckEl("btnDockExpand");
   if(btn){
     if(typeof btn.setAttribute === "function") btn.setAttribute("aria-expanded", next ? "true" : "false");
@@ -539,6 +543,19 @@ function syncDeckToolbar(){
     const cnt = deckSeq().length;
     badge.textContent = cnt ? String(cnt) : "";
     badge.hidden = cnt === 0;
+  }
+
+  const pinBtn = deckEl("btnDockStagePin");
+  if(pinBtn){
+    const pinned = !!(
+      (typeof stage !== "undefined" && stage && stage.pinned)
+      || (typeof state !== "undefined" && state && state.stagePinned)
+      || (typeof document !== "undefined" && document.body && document.body.classList
+        && typeof document.body.classList.contains === "function"
+        && document.body.classList.contains("stage-pinned"))
+    );
+    if(pinBtn.classList) pinBtn.classList.toggle("on", pinned);
+    if(typeof pinBtn.setAttribute === "function") pinBtn.setAttribute("aria-pressed", pinned ? "true" : "false");
   }
 }
 
@@ -1688,6 +1705,16 @@ if(oldLoopEl && oldLoopEl.type === "checkbox"){
 }
 
 bindElClick("btnDockExpand", () => deckExpand());
+
+bindElClick("btnDockStagePin", () => {
+  if(typeof setStagePinned === "function"){
+    const cur = !!(
+      (typeof stage !== "undefined" && stage && stage.pinned)
+      || (typeof state !== "undefined" && state && state.stagePinned)
+    );
+    setStagePinned(!cur);
+  }
+});
 
 bindElClick("deckOctDown", () => setDeckOct((deck.oct || 0) - 1));
 bindElClick("deckOctUp", () => setDeckOct((deck.oct || 0) + 1));

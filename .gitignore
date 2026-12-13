@@ -39,3 +39,15 @@ desktop.ini
 .DS_Store
 
 out-dev/
+
+# 安全防线（凭据 / 私钥 / 本地数据库 / 浏览器状态）
+.env*
+*.pem
+*.key
+*.db
+*.sqlite*
+userdata/
+*cookies*
+.profile/
+.edgeprof/
+

@@ -262,10 +262,13 @@ const CHORD_ID_TABLE = {
   "0,5,7":        {sym:"sus4",      quality:"sus4",       cn:"挂四和弦",     pri:86,  minor:false, rs:"sus4"},
   "0,2,7":        {sym:"sus2",      quality:"sus2",       cn:"挂二和弦",     pri:84,  minor:false, rs:"sus2"},
   "0,4,6":        {sym:"(b5)",      quality:"major(b5)",  cn:"大三降五",     pri:72,  minor:false, rs:"(b5)"},
-  // 省五音三音七和弦（爵士壳式排列）
+  // 省五音三音七和弦与常见 Tension 壳式和弦
   "0,4,10":       {sym:"7(no5)",    quality:"dom7",       cn:"属七(省五)",   pri:78,  minor:false, rs:"7"},
   "0,4,11":       {sym:"maj7(no5)", quality:"maj7",       cn:"大七(省五)",   pri:78,  minor:false, rs:"maj7"},
   "0,3,10":       {sym:"m7(no5)",   quality:"m7",         cn:"小七(省五)",   pri:78,  minor:true,  rs:"7"},
+  "0,1,4,10":     {sym:"7(b9)",     quality:"dom7(b9)",   cn:"属七降九",     pri:100, minor:false, rs:"7(b9)"},
+  "0,3,4,10":     {sym:"7(#9)",     quality:"dom7(#9)",   cn:"属七升九",     pri:100, minor:false, rs:"7(#9)"},
+  "0,4,6,11":     {sym:"maj7(#11)", quality:"maj7(#11)",  cn:"大七升十一",   pri:100, minor:false, rs:"maj7(#11)"},
   // 七和弦与六和弦、加九和弦
   "0,4,7,11":     {sym:"maj7",      quality:"maj7",       cn:"大七和弦",     pri:106, minor:false, rs:"maj7"},
   "0,4,7,10":     {sym:"7",         quality:"dom7",       cn:"属七和弦",     pri:106, minor:false, rs:"7"},
@@ -284,22 +287,44 @@ const CHORD_ID_TABLE = {
   "0,2,4,7":      {sym:"add9",      quality:"add9",       cn:"加九大三",     pri:94,  minor:false, rs:"add9"},
   "0,2,3,7":      {sym:"m(add9)",   quality:"m(add9)",    cn:"加九小三",     pri:94,  minor:true,  rs:"add9"},
   "0,4,5,7":      {sym:"add11",     quality:"add11",      cn:"加十一大三",   pri:84,  minor:false, rs:"add11"},
+  "0,4,6,7":      {sym:"(add#11)",  quality:"add#11",     cn:"大三加升十一", pri:84,  minor:false, rs:"(add#11)"},
   "0,3,5,7":      {sym:"m(add11)",  quality:"m(add11)",   cn:"加十一小三",   pri:84,  minor:true,  rs:"add11"},
-  // 九/十一/十三和弦
-  "0,2,4,7,11":   {sym:"maj9",      quality:"maj9",       cn:"大九和弦",     pri:110, minor:false, rs:"maj9"},
-  "0,2,4,7,10":   {sym:"9",         quality:"dom9",       cn:"属九和弦",     pri:110, minor:false, rs:"9"},
-  "0,2,3,7,10":   {sym:"m9",        quality:"m9",         cn:"小九和弦",     pri:110, minor:true,  rs:"9"},
-  "0,1,4,7,10":   {sym:"7(b9)",     quality:"dom7(b9)",   cn:"属七降九",     pri:105, minor:false, rs:"7(b9)"},
-  "0,3,4,7,10":   {sym:"7(#9)",     quality:"dom7(#9)",   cn:"属七升九",     pri:105, minor:false, rs:"7(#9)"},
-  "0,2,4,7,9":    {sym:"6/9",       quality:"6/9",        cn:"六九和弦",     pri:98,  minor:false, rs:"6/9"},
-  "0,2,3,7,9":    {sym:"m6/9",      quality:"m6/9",       cn:"小六九和弦",   pri:96,  minor:true,  rs:"6/9"},
-  "0,2,5,7,10":   {sym:"9sus4",     quality:"9sus4",      cn:"属九挂四",     pri:98,  minor:false, rs:"9sus4"},
-  "0,2,4,6,7,11": {sym:"maj9(#11)", quality:"maj9(#11)",  cn:"大九升十一",   pri:108, minor:false, rs:"maj9(#11)"},
-  "0,2,4,6,7,10": {sym:"9(#11)",    quality:"dom9(#11)",  cn:"属九升十一",   pri:108, minor:false, rs:"9(#11)"},
-  "0,2,3,5,7,10": {sym:"m11",       quality:"m11",        cn:"小十一和弦",   pri:108, minor:true,  rs:"11"},
-  "0,2,4,7,9,10": {sym:"13",        quality:"dom13",      cn:"属十三和弦",   pri:108, minor:false, rs:"13"},
-  "0,2,4,7,9,11": {sym:"maj13",     quality:"maj13",      cn:"大十三和弦",   pri:108, minor:false, rs:"maj13"},
-  "0,2,3,7,9,10": {sym:"m13",       quality:"m13",        cn:"小十三和弦",   pri:108, minor:true,  rs:"13"}
+  // 九/十一/十三与 Tension / 变化属和弦
+  "0,2,4,7,11":   {sym:"maj9",        quality:"maj9",          cn:"大九和弦",       pri:110, minor:false, rs:"maj9"},
+  "0,2,4,7,10":   {sym:"9",           quality:"dom9",          cn:"属九和弦",       pri:110, minor:false, rs:"9"},
+  "0,2,3,7,10":   {sym:"m9",          quality:"m9",            cn:"小九和弦",       pri:110, minor:true,  rs:"9"},
+  "0,1,4,7,10":   {sym:"7(b9)",       quality:"dom7(b9)",      cn:"属七降九",       pri:105, minor:false, rs:"7(b9)"},
+  "0,3,4,7,10":   {sym:"7(#9)",       quality:"dom7(#9)",      cn:"属七升九",       pri:105, minor:false, rs:"7(#9)"},
+  "0,4,6,7,11":   {sym:"maj7(#11)",   quality:"maj7(#11)",     cn:"大七升十一",     pri:106, minor:false, rs:"maj7(#11)"},
+  "0,4,6,7,10":   {sym:"7(#11)",      quality:"dom7(#11)",     cn:"属七升十一",     pri:106, minor:false, rs:"7(#11)"},
+  "0,4,7,8,10":   {sym:"7(b13)",      quality:"dom7(b13)",     cn:"属七降十三",     pri:105, minor:false, rs:"7(b13)"},
+  "0,1,3,4,7,10": {sym:"7(b9·#9)",    quality:"dom7(b9#9)",    cn:"属七升降九",     pri:106, minor:false, rs:"7(b9#9)"},
+  "0,1,3,4,10":   {sym:"7(b9·#9)",    quality:"dom7(b9#9)",    cn:"属七升降九",     pri:102, minor:false, rs:"7(b9#9)"},
+  "0,1,4,7,8,10": {sym:"7(b9·b13)",   quality:"dom7(b9b13)",   cn:"属七降九降十三", pri:106, minor:false, rs:"7(b9b13)"},
+  "0,1,4,8,10":   {sym:"7(b9·#5)",    quality:"dom7(b9#5)",    cn:"属七降九升五",   pri:102, minor:false, rs:"7(b9#5)"},
+  "0,3,4,7,8,10": {sym:"7(#9·b13)",   quality:"dom7(#9b13)",   cn:"属七升九降十三", pri:106, minor:false, rs:"7(#9b13)"},
+  "0,3,4,8,10":   {sym:"7(#9·#5)",    quality:"dom7(#9#5)",    cn:"属七升九升五",   pri:102, minor:false, rs:"7(#9#5)"},
+  "0,1,4,6,7,10": {sym:"7(b9·#11)",   quality:"dom7(b9#11)",   cn:"属七降九升十一", pri:106, minor:false, rs:"7(b9#11)"},
+  "0,3,4,6,7,10": {sym:"7(#9·#11)",   quality:"dom7(#9#11)",   cn:"属七升九升十一", pri:106, minor:false, rs:"7(#9#11)"},
+  "0,1,4,6,10":   {sym:"7(b9·b5)",    quality:"dom7(b9b5)",    cn:"属七降九降五",   pri:102, minor:false, rs:"7(b9b5)"},
+  "0,3,4,6,10":   {sym:"7(#9·b5)",    quality:"dom7(#9b5)",    cn:"属七升九降五",   pri:102, minor:false, rs:"7(#9b5)"},
+  "0,4,6,8,10":   {sym:"7alt",        quality:"dom7alt",       cn:"变化属七",       pri:104, minor:false, rs:"7alt"},
+  "0,1,4,6,8,10": {sym:"7alt",        quality:"dom7alt",       cn:"变化属七",       pri:106, minor:false, rs:"7alt"},
+  "0,3,4,6,8,10": {sym:"7alt",        quality:"dom7alt",       cn:"变化属七",       pri:106, minor:false, rs:"7alt"},
+  "0,1,3,4,6,8,10":{sym:"7alt",       quality:"dom7alt",       cn:"变化属七",       pri:108, minor:false, rs:"7alt"},
+  "0,2,4,7,9":    {sym:"6/9",         quality:"6/9",           cn:"六九和弦",       pri:98,  minor:false, rs:"6/9"},
+  "0,2,3,7,9":    {sym:"m6/9",        quality:"m6/9",          cn:"小六九和弦",     pri:96,  minor:true,  rs:"6/9"},
+  "0,2,5,7,10":   {sym:"9sus4",       quality:"9sus4",         cn:"属九挂四",       pri:98,  minor:false, rs:"9sus4"},
+  "0,2,4,6,7,11": {sym:"maj9(#11)",   quality:"maj9(#11)",     cn:"大九升十一",     pri:108, minor:false, rs:"maj9(#11)"},
+  "0,2,4,6,7,10": {sym:"9(#11)",      quality:"dom9(#11)",     cn:"属九升十一",     pri:108, minor:false, rs:"9(#11)"},
+  "0,2,3,5,7,10": {sym:"m11",         quality:"m11",           cn:"小十一和弦",     pri:108, minor:true,  rs:"11"},
+  "0,3,5,7,10":   {sym:"m11",         quality:"m11",           cn:"小十一和弦",     pri:102, minor:true,  rs:"11"},
+  "0,2,4,7,9,10": {sym:"13",          quality:"dom13",         cn:"属十三和弦",     pri:108, minor:false, rs:"13"},
+  "0,4,7,9,10":   {sym:"13",          quality:"dom13",         cn:"属十三和弦",     pri:104, minor:false, rs:"13"},
+  "0,2,4,7,9,11": {sym:"maj13",       quality:"maj13",         cn:"大十三和弦",     pri:108, minor:false, rs:"maj13"},
+  "0,4,7,9,11":   {sym:"maj13",       quality:"maj13",         cn:"大十三和弦",     pri:102, minor:false, rs:"maj13"},
+  "0,2,3,7,9,10": {sym:"m13",         quality:"m13",           cn:"小十三和弦",     pri:108, minor:true,  rs:"13"},
+  "0,3,7,9,10":   {sym:"m13",         quality:"m13",           cn:"小十三和弦",     pri:102, minor:true,  rs:"13"}
 };
 
 function idInversionOf(rootPc, bassPc, iv){
@@ -428,4 +453,266 @@ function identifyChord(midis, tonicPc, opts){
     inversion: inv,
     label: parts.join(" · ")
   };
+}
+
+/* ── 统一和弦/音名/五线谱拼写单一真源（含三度拼写保底防错机制） ── */
+const SC_LETTERS = ["C", "D", "E", "F", "G", "A", "B"];
+const SC_LPC = [0, 2, 4, 5, 7, 9, 11];
+const SC_PC_SHARP = [[0,0],[0,1],[1,0],[1,1],[2,0],[3,0],[3,1],[4,0],[4,1],[5,0],[5,1],[6,0]];
+const SC_PC_FLAT  = [[0,0],[1,-1],[1,0],[2,-1],[2,0],[3,0],[4,-1],[4,0],[5,-1],[5,0],[6,-1],[6,0]];
+const SC_ROOT_CANDS = [
+  [[0, 0]],             // 0: C
+  [[0, 1], [1, -1]],    // 1: C# / Db
+  [[1, 0]],             // 2: D
+  [[1, 1], [2, -1]],    // 3: D# / Eb
+  [[2, 0]],             // 4: E
+  [[3, 0]],             // 5: F
+  [[3, 1], [4, -1]],    // 6: F# / Gb
+  [[4, 0]],             // 7: G
+  [[4, 1], [5, -1]],    // 8: G# / Ab
+  [[5, 0]],             // 9: A
+  [[5, 1], [6, -1]],    // 10: A# / Bb
+  [[6, 0]],             // 11: B
+];
+
+function scFallbackOctave(li, midi){
+  const basePc = SC_LPC[li] || 0;
+  let best = {o: 4, d: Infinity};
+  for(let o = -1; o <= 9; o++){
+    const d = Math.abs(midi - (12 * (o + 1) + basePc));
+    if(d < best.d) best = {o, d};
+  }
+  return best.o;
+}
+
+function scDisplayAcc(nacc){
+  return nacc > 0 ? "♯".repeat(nacc) : (nacc < 0 ? "♭".repeat(-nacc) : "");
+}
+
+function scAsciiAcc(nacc){
+  return nacc > 0 ? "#".repeat(nacc) : (nacc < 0 ? "b".repeat(-nacc) : "");
+}
+
+function scIsWhiteKeyAcc(li, nacc){
+  return (li === 2 && nacc === 1) || (li === 6 && nacc === 1)
+      || (li === 3 && nacc === -1) || (li === 0 && nacc === -1);
+}
+
+// 当无纯五度且 iv=6 与 iv=8 同现（如 7alt）时，决定配对方向：升向 (#11=+3, #5=+4) 或降向 (b5=+4, b13=+5)
+function scAlt68PairIsSharp(symPart, quality, accPref){
+  const tag = String(symPart || "") + " " + String(quality || "");
+  const wantSharp = /#11|#5|aug|\+/.test(tag);
+  const wantFlat  = /b5|b13|dim|ø|°/.test(tag);
+  if(wantSharp && !wantFlat) return true;
+  if(wantFlat && !wantSharp) return false;
+  return accPref === "sharp";
+}
+
+// 标准三度与 Tension 和弦音程 → 字母偏移表（0..11 半音 → 0..6 字母步，符号与度数 1-to-1 强锁定）
+function chordIntervalLetterOffset(iv, allIvs, quality, symPart, accPref){
+  const i = ((iv % 12) + 12) % 12;
+  const ivs = Array.isArray(allIvs) ? allIvs : [];
+  const q = String(quality || "");
+  const sp = String(symPart || "");
+  const tag = sp + " " + q;
+  const has4 = ivs.indexOf(4) >= 0;
+  const has6 = ivs.indexOf(6) >= 0;
+  const has7 = ivs.indexOf(7) >= 0;
+  const has8 = ivs.indexOf(8) >= 0;
+  const both68No5 = !has7 && has6 && has8;
+
+  if(i === 0) return 0;
+  if(i === 1 || i === 2) return 1;
+  if(i === 3) return (/#9/.test(tag) || has4) ? 1 : 2;
+  if(i === 4) return 2;
+  if(i === 5) return 3;
+  if(i === 6){
+    if(both68No5) return scAlt68PairIsSharp(sp, q, accPref) ? 3 : 4;
+    if(/#11/.test(tag) || has7) return 3;
+    if(/b5|dim|ø|°/.test(tag)) return 4;
+    return 4;
+  }
+  if(i === 7) return 4;
+  if(i === 8){
+    if(both68No5) return scAlt68PairIsSharp(sp, q, accPref) ? 4 : 5;
+    if(/b13|b6/.test(tag) || has7) return 5;
+    if(/#5|aug|\+/.test(tag) || (has4 && !has7)) return 4;
+    return 5;
+  }
+  if(i === 9) return (q === "dim7" || /dim7|°7/.test(tag) || ivs.join(",") === "0,3,6,9") ? 6 : 5;
+  return 6; // 10, 11
+}
+
+// 对 7alt 这类同时含 iv=6 与 iv=8 且无纯五度的和弦，按配对方向校准后缀，确保符号与实际音名零冲突
+function scCalibrateAltSymPart(symPart, allIvs, quality, accPref){
+  const ivs = Array.isArray(allIvs) ? allIvs : [];
+  const both68No5 = ivs.indexOf(7) < 0 && ivs.indexOf(6) >= 0 && ivs.indexOf(8) >= 0;
+  if(!both68No5) return symPart;
+  if(symPart !== "7alt" && !/\(b5.*#5|#5.*b5\)/.test(symPart)) return symPart;
+  const sharpPair = scAlt68PairIsSharp(symPart, quality, accPref);
+  const tens = [];
+  if(ivs.indexOf(1) >= 0) tens.push("b9");
+  if(ivs.indexOf(3) >= 0) tens.push("#9");
+  if(sharpPair) tens.push("#11", "#5");
+  else tens.push("b5", "b13");
+  return "7(" + tens.join("·") + ")";
+}
+
+function scExtractSymPart(rawSymbol, isSlash){
+  let s = String(rawSymbol || "");
+  if(isSlash) s = s.replace(/\/[A-G][#b♯♭]*$/, "");
+  return s.replace(/^[A-G][#b♯♭]*/, "");
+}
+
+function spellChordCollection(midis, opts){
+  const o = opts || {};
+  const accPref = o.accPref === "sharp" ? "sharp" : "flat";
+  const sorted = Array.from(new Set(
+    (Array.isArray(midis) ? midis : [])
+      .map(Number)
+      .filter(n => isFinite(n) && n >= 0 && n <= 127)
+      .map(Math.round)
+  )).sort((a, b) => a - b);
+
+  if(!sorted.length){
+    return {id: null, symbol: "", notes: [], noteStr: "", compactSub: "", treble: [], bass: []};
+  }
+
+  const followKey = !!o.followKey;
+  const hasFixedF = o.fixedF !== undefined && o.fixedF !== null && isFinite(Number(o.fixedF));
+  const fixedFVal = hasFixedF ? Number(o.fixedF) : 0;
+  const tonicObj = o.tonic && typeof o.tonic === "object" ? o.tonic : null;
+  const tonicPc = (o.tonicPc !== undefined && o.tonicPc !== null && isFinite(Number(o.tonicPc)))
+    ? (((Math.round(Number(o.tonicPc)) % 12) + 12) % 12)
+    : (tonicObj && typeof tonicObj.pc === "number" ? (((Math.round(tonicObj.pc) % 12) + 12) % 12) : undefined);
+
+  const mode = o.mode || null;
+  const charPcSet = new Set();
+  if(followKey && mode && tonicPc !== undefined && typeof charNotes === "function"){
+    const ch = charNotes(mode);
+    if(ch && Array.isArray(ch.pcs)){
+      for(const p of ch.pcs) charPcSet.add(((tonicPc + p) % 12 + 12) % 12);
+    }
+  }
+
+  const pcs = [];
+  for(const m of sorted){
+    const pc = ((m % 12) + 12) % 12;
+    if(pcs.indexOf(pc) < 0) pcs.push(pc);
+  }
+
+  const rawId = identifyChord(sorted, tonicPc, {flat: accPref !== "sharp"});
+  const makeNote = (midi, li) => {
+    const oct = typeof octaveFor === "function" ? octaveFor(li, midi) : scFallbackOctave(li, midi);
+    const nacc = midi - (12 * (oct + 1) + SC_LPC[li]);
+    const shortName = SC_LETTERS[li] + scDisplayAcc(nacc);
+    const pc = ((midi % 12) + 12) % 12;
+    return {
+      midi,
+      li,
+      nacc,
+      oct,
+      step: li + 7 * oct,
+      name: shortName + oct,
+      shortName,
+      hi: charPcSet.has(pc)
+    };
+  };
+
+  let isStandardChord = false;
+  let allIvs = null;
+  if(pcs.length >= 3 && rawId && rawId.quality !== "note"){
+    allIvs = pcs.map(p => ((p - rawId.rootPc) % 12 + 12) % 12).sort((a, b) => a - b);
+    const ivKey = allIvs.join(",");
+    isStandardChord = Boolean(
+      CHORD_ID_TABLE[ivKey]
+      || splitCore(allIvs) !== null
+      || (QUAL[ivKey] !== undefined && QUAL[ivKey] !== "?" && QUAL[ivKey].indexOf("?") < 0)
+    );
+  }
+
+  let notes = null;
+  let symbol = "";
+
+  if(isStandardChord){
+    const rootPc = rawId.rootPc;
+    const isSlash = rawId.bassPc !== rawId.rootPc;
+    const rawSymPart = scExtractSymPart(rawId.symbol, isSlash);
+    const symPart = scCalibrateAltSymPart(rawSymPart, allIvs, rawId.quality, accPref);
+    const cands = SC_ROOT_CANDS[rootPc] || [[0, 0]];
+    let bestCand = null;
+
+    for(const [rLi, rAcc] of cands){
+      let cost = 0;
+      const pcToLi = {};
+      for(const iv of allIvs){
+        const pc = (rootPc + iv) % 12;
+        const li = (rLi + chordIntervalLetterOffset(iv, allIvs, rawId.quality, symPart, accPref)) % 7;
+        pcToLi[pc] = li;
+        let nacc = (pc - SC_LPC[li] + 12) % 12;
+        if(nacc > 6) nacc -= 12;
+        if(Math.abs(nacc) >= 2) cost += 100;
+        if(scIsWhiteKeyAcc(li, nacc)) cost += 12;
+        if(followKey && hasFixedF && typeof keySigAcc === "function"){
+          cost += Math.abs(nacc - keySigAcc(fixedFVal, li));
+        } else {
+          cost += Math.abs(nacc);
+        }
+      }
+      const prefTie = accPref === "sharp" ? (rAcc > 0 ? 0 : 1) : (rAcc < 0 ? 0 : 1);
+      if(!bestCand || cost < bestCand.cost || (cost === bestCand.cost && prefTie < bestCand.prefTie)){
+        bestCand = {rLi, rAcc, pcToLi, cost, prefTie};
+      }
+    }
+
+    notes = sorted.map(m => {
+      const pc = ((m % 12) + 12) % 12;
+      const li = bestCand.pcToLi[pc] !== undefined ? bestCand.pcToLi[pc] : SC_PC_FLAT[pc][0];
+      return makeNote(m, li);
+    });
+
+    const winRootAscii = SC_LETTERS[bestCand.rLi] + scAsciiAcc(bestCand.rAcc);
+    const bassNote = notes[0];
+    const winBassAscii = SC_LETTERS[bassNote.li] + scAsciiAcc(bassNote.nacc);
+    symbol = winRootAscii + symPart + (isSlash ? "/" + winBassAscii : "");
+  } else {
+    // 单音、双音或非三度音簇：调内音（开启 followKey 时）沿用调式真实拼写，其余严格遵循 accPref
+    const scaleSpellByPc = {};
+    if(followKey && mode && tonicObj && typeof spell === "function"){
+      const sp = spell(mode, tonicObj);
+      if(Array.isArray(sp)){
+        for(const s of sp){
+          if(s && typeof s.abs === "number" && typeof s.li === "number"){
+            scaleSpellByPc[((s.abs % 12) + 12) % 12] = s.li;
+          }
+        }
+      }
+    }
+    const fallbackTbl = accPref === "sharp" ? SC_PC_SHARP : SC_PC_FLAT;
+    notes = sorted.map(m => {
+      const pc = ((m % 12) + 12) % 12;
+      const li = scaleSpellByPc[pc] !== undefined ? scaleSpellByPc[pc] : fallbackTbl[pc][0];
+      return makeNote(m, li);
+    });
+
+    if(rawId){
+      const isSlash = rawId.bassPc !== rawId.rootPc;
+      const symPart = scExtractSymPart(rawId.symbol, isSlash);
+      const rootNote = notes.find(n => (((n.midi % 12) + 12) % 12) === rawId.rootPc) || notes[0];
+      const bassNote = notes[0];
+      const rootAscii = SC_LETTERS[rootNote.li] + scAsciiAcc(rootNote.nacc);
+      const bassAscii = SC_LETTERS[bassNote.li] + scAsciiAcc(bassNote.nacc);
+      symbol = rootAscii + symPart + (isSlash ? "/" + bassAscii : "");
+    } else {
+      symbol = notes.map(n => SC_LETTERS[n.li] + scAsciiAcc(n.nacc)).join(" ");
+    }
+  }
+
+  const idOut = rawId ? Object.assign({}, rawId, {symbol}) : null;
+  const noteStr = notes.map(n => n.name).join(" ");
+  const compactSub = Array.from(new Set(notes.map(n => n.shortName))).join(" ");
+  const treble = notes.filter(n => n.midi >= 60);
+  const bass = notes.filter(n => n.midi < 60);
+
+  return {id: idOut, symbol, notes, noteStr, compactSub, treble, bass};
 }

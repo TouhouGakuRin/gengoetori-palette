@@ -233,7 +233,111 @@ if(_expDlg){
   });
 }
 
-/* ---------- WebMIDI 顶栏状态灯与快捷跳转 ---------- */
+/* ---------- 全局实时弹奏广播（驱动音阶键盘 + 五线谱同步高亮 + #instLivePill） ---------- */
+let _mainLivePillTimer = 0;
+
+function notifyGlobalLiveMidis(activeMidis, meta){
+  const arr = Array.isArray(activeMidis)
+    ? activeMidis.map(Number).filter(Number.isFinite)
+    : (activeMidis && typeof activeMidis[Symbol.iterator] === "function"
+        ? [...activeMidis].map(Number).filter(Number.isFinite)
+        : []);
+
+  const mount = $("#instMount");
+  if(mount && typeof setInstrumentLiveMidis === "function"){
+    try{ setInstrumentLiveMidis(mount, arr, meta || {}); }catch(_){}
+  }
+
+  if(typeof highlightStaffMidi === "function"){
+    try{ highlightStaffMidi(arr, arr.length > 0); }catch(_){}
+  }
+
+  // 若 35-ui-instruments 未接管 #instLivePill，这里保底更新实时弹奏提示牌
+  const pill = $("#instLivePill");
+  if(pill && typeof setInstrumentLiveMidis !== "function"){
+    clearTimeout(_mainLivePillTimer);
+    if(arr.length){
+      const sorted = arr.slice().sort((a, b) => a - b);
+      if(sorted.length === 1){
+        pill.textContent = `正在发声：${typeof midiName === "function" ? midiName(sorted[0]) : sorted[0]}`;
+      } else if(typeof identifyChord === "function"){
+        const preferFlat = (typeof state !== "undefined" && state && state.accPref) ? state.accPref !== "sharp" : true;
+        const ch = identifyChord(sorted, typeof tonicObj === "function" ? tonicObj().pc : 0, { flat: preferFlat });
+        pill.textContent = ch ? `实时和弦：${ch.symbol}` : `正在发声：${sorted.length} 音`;
+      }
+      pill.classList.add("is-live");
+    } else {
+      _mainLivePillTimer = setTimeout(() => {
+        pill.classList.remove("is-live");
+      }, 900);
+    }
+  }
+}
+if(typeof window !== "undefined") window.onGlobalLiveMidisChanged = notifyGlobalLiveMidis;
+
+/* ---------- 顶栏全局音量条（与设置弹窗 / 演奏台三处联动） ---------- */
+function _setGlobalVolume(vol, muted){
+  if(typeof applyMasterVolume === "function"){
+    applyMasterVolume(vol, muted);
+    return;
+  }
+  const v = Math.max(0, Math.min(150, Math.round(Number(vol) || 0)));
+  const m = !!muted;
+  store.set("volume", v);
+  store.set("muted", m);
+  if(typeof setMasterVolume === "function") setMasterVolume(v);
+  if(typeof setMuted === "function") setMuted(m);
+  const sl = $("#masterVol"), lb = $("#masterVolVal"), bm = $("#btnMute");
+  if(sl && document.activeElement !== sl) sl.value = String(v);
+  if(lb) lb.textContent = m ? "静音" : `${v}%`;
+  if(bm){
+    bm.classList.toggle("is-muted", m);
+    bm.setAttribute("aria-pressed", m ? "true" : "false");
+    if(typeof icon === "function") bm.innerHTML = icon(m || v === 0 ? "volume-mute" : "volume");
+  }
+}
+
+(function bindTopVolume(){
+  const btnMute = $("#btnMute");
+  const slider = $("#masterVol");
+  if(btnMute){
+    btnMute.onclick = () => _setGlobalVolume(state.volume != null ? state.volume : 100, !state.muted);
+  }
+  if(slider){
+    slider.addEventListener("input", () => {
+      const v = Math.max(0, Math.min(150, Math.round(+slider.value || 0)));
+      _setGlobalVolume(v, v === 0);
+    });
+    slider.addEventListener("wheel", e => {
+      e.preventDefault();
+      const cur = state.volume != null ? state.volume : 100;
+      const step = e.deltaY < 0 ? 5 : -5;
+      const next = Math.max(0, Math.min(150, cur + step));
+      _setGlobalVolume(next, next === 0);
+    }, { passive: false });
+    slider.addEventListener("dblclick", () => _setGlobalVolume(100, false));
+  }
+})();
+
+/* ---------- WebMIDI 顶栏状态灯、自动初始化与全局常驻 MIDI 监听 ---------- */
+const globalMidiHeld = new Set();
+const globalMidiSustained = new Set();
+let globalMidiSustain = false;
+let _midiPulseTimer = 0;
+
+function _flashMidiDot(){
+  const dot = $("#midiDot");
+  if(!dot) return;
+  dot.classList.add("pulse");
+  clearTimeout(_midiPulseTimer);
+  _midiPulseTimer = setTimeout(() => { dot.classList.remove("pulse"); }, 180);
+}
+
+function _broadcastGlobalMidi(){
+  const active = new Set([...globalMidiHeld, ...globalMidiSustained]);
+  notifyGlobalLiveMidis([...active], { source: "midi" });
+}
+
 function syncMidiStatusUI(snap){
   const btn = $("#btnMidiStatus");
   const dot = $("#midiDot");
@@ -270,6 +374,57 @@ function syncMidiStatusUI(snap){
   if(typeof WebMidiBridge !== "undefined" && WebMidiBridge){
     if(typeof WebMidiBridge.onStatus === "function"){
       WebMidiBridge.onStatus(snap => syncMidiStatusUI(snap));
+    }
+    if(typeof WebMidiBridge.onInput === "function"){
+      WebMidiBridge.onInput(ev => {
+        if(!ev) return;
+        _flashMidiDot();
+        // 全屏或底部常驻演奏台已激活时，让位给 47b-ui-piano-stage.js 单点发声防双响；
+        // 让位前先主动清理此前由全局监听器保持的音符/踏板，防切换归属时卡音或残留高亮
+        if(typeof isStageHandlingMidi === "function" && isStageHandlingMidi()){
+          if(globalMidiHeld.size > 0 || globalMidiSustained.size > 0 || globalMidiSustain){
+            if(typeof liveNoteOff === "function"){
+              globalMidiHeld.forEach(m => liveNoteOff(m, { fromMidi: true }));
+              globalMidiSustained.forEach(m => liveNoteOff(m, { fromMidi: true }));
+            }
+            if(globalMidiSustain && typeof setSustainPedal === "function"){
+              setSustainPedal(false, { fromMidi: true });
+            }
+            if(typeof allLiveNotesOff === "function"){
+              allLiveNotesOff(0.03, { fromMidi: true });
+            }
+            globalMidiHeld.clear();
+            globalMidiSustained.clear();
+            globalMidiSustain = false;
+            _broadcastGlobalMidi();
+          }
+          return;
+        }
+        if(ev.type === "noteon"){
+          globalMidiHeld.add(ev.midi);
+          globalMidiSustained.delete(ev.midi);
+          if(typeof liveNoteOn === "function") liveNoteOn(ev.midi, ev.velocity, { fromMidi: true });
+          _broadcastGlobalMidi();
+        } else if(ev.type === "noteoff"){
+          globalMidiHeld.delete(ev.midi);
+          if(globalMidiSustain) globalMidiSustained.add(ev.midi);
+          if(typeof liveNoteOff === "function") liveNoteOff(ev.midi, { fromMidi: true });
+          _broadcastGlobalMidi();
+        } else if(ev.type === "sustain"){
+          globalMidiSustain = !!ev.down;
+          if(!globalMidiSustain) globalMidiSustained.clear();
+          if(typeof setSustainPedal === "function") setSustainPedal(globalMidiSustain, { fromMidi: true });
+          _broadcastGlobalMidi();
+        } else if(ev.type === "allnotesoff"){
+          globalMidiHeld.clear();
+          globalMidiSustained.clear();
+          globalMidiSustain = false;
+          if(typeof allLiveNotesOff === "function") allLiveNotesOff(0.03, { fromMidi: true });
+          _broadcastGlobalMidi();
+        } else if(ev.type === "pitchbend"){
+          if(typeof setPitchBend === "function") setPitchBend(ev.semitones);
+        }
+      });
     }
     syncMidiStatusUI(WebMidiBridge.getState());
   }
@@ -516,4 +671,23 @@ document.addEventListener("keydown", e => {
 
   // 回到上次停下的模块；第一次打开就是音阶页
   if(typeof showModule === "function") showModule(savedModule(), { quiet: true, noScroll: true });
+
+  // 恢复全局音量 UI 与底部常驻演奏台状态
+  _setGlobalVolume(state.volume != null ? state.volume : 100, !!state.muted);
+  if(state.stagePinned && typeof setStagePinned === "function") setStagePinned(true);
+
+  // 自动初始化 WebMIDI（并在首次用户手势时兜底再试一次）
+  const tryAutoMidi = () => {
+    if(typeof WebMidiBridge !== "undefined" && WebMidiBridge && typeof WebMidiBridge.autoInit === "function"){
+      try{ WebMidiBridge.autoInit(); }catch(_){}
+    }
+  };
+  tryAutoMidi();
+  const wakeMidi = () => {
+    document.removeEventListener("pointerdown", wakeMidi);
+    document.removeEventListener("keydown", wakeMidi);
+    tryAutoMidi();
+  };
+  document.addEventListener("pointerdown", wakeMidi, { passive: true });
+  document.addEventListener("keydown", wakeMidi, { passive: true });
 })();

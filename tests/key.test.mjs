@@ -120,3 +120,29 @@ test("调式色彩：布鲁斯按名字、无三级的按亮度", () => {
   assert.equal(ML.keyColorOf(byId("aeo")), "minor");
   assert.equal(ML.keyColorOf(byId("hm")), "minor");
 });
+
+test("全 60 条调式统一按同主音本位自然大/小调计调号与标签", () => {
+  const C = tonicOf(0), D = tonicOf(2), Eb = tonicOf(3), E = tonicOf(4);
+  const cases = [
+    ["lyd",    C,   0, "无升降号 · 按自然大调"],
+    ["lyd",    Eb, -3, "3 个降号 · 按自然大调"],
+    ["dor",    D,  -1, "1 个降号 · 按自然小调"],
+    ["phr",    E,   1, "1 个升号 · 按自然小调"],
+    ["mix",    C,   0, "无升降号 · 按自然大调"],
+    ["hm",     C,  -3, "3 个降号 · 按自然小调"],
+    ["mm",     C,  -3, "3 个降号 · 按自然小调"],
+    ["loc",    C,  -3, "3 个降号 · 按自然小调"],
+    ["lyd2",   C,   0, "无升降号 · 按自然大调"],
+    ["penG",   C,   0, "无升降号 · 按自然大调"],
+    ["penY",   C,  -3, "3 个降号 · 按自然小调"],
+    ["mblues", Eb, -3, "3 个降号 · 按自然大调"],
+    ["blues",  C,  -3, "3 个降号 · 按自然小调"],
+    ["chrom",  C,   0, "无升降号"],
+  ];
+  for (const [id, t, wantF, wantLabel] of cases) {
+    const m = byId(id);
+    const f = ML.keyFifthsFor(m, t);
+    assert.equal(f, wantF, `${id}/${t.pc} 调号应为 ${wantF}，实际 ${f}`);
+    assert.equal(ML.keySigLabel(m, f), wantLabel, `${id}/${t.pc} 标签不符`);
+  }
+});

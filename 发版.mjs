@@ -118,8 +118,19 @@ const webStage = path.join(os.tmpdir(), "gengoetori-web-" + version);
 fs.rmSync(webStage, { recursive: true, force: true });
 fs.mkdirSync(webStage, { recursive: true });
 for (const f of ["index.html", "LICENSE"]) fs.copyFileSync(path.join(HERE, f), path.join(webStage, f));
+const soundfontsDir = path.join(HERE, "assets", "soundfonts");
 for (const d of ["assets", "fonts"]) {
-  fs.cpSync(path.join(HERE, d), path.join(webStage, d), { recursive: true });
+  fs.cpSync(path.join(HERE, d), path.join(webStage, d), {
+    recursive: true,
+    filter: (src) => {
+      if (d !== "assets") return true;
+      const rel = path.relative(soundfontsDir, src);
+      if (rel && !rel.startsWith("..") && !path.isAbsolute(rel) && src.toLowerCase().endsWith(".js")) {
+        return false;
+      }
+      return true;
+    }
+  });
 }
 const webName = `幻歌鸟调色盘-${version}-web.zip`;
 const webPath = path.join(releaseDir, webName);
@@ -189,7 +200,7 @@ say("─────────────────────────
 say(`  版本    ${version}`);
 say(`  产物    release/${outName}  (${mb(buf.length)})`);
 say(`          release/${webName}  (${mb(webBuf.length)})`);
-say(`  外壳    ${exeSize ? Math.round(exeSize / 1024) + " KB" : "?"}（解开后整包约 1.2 MB）`);
+say(`  外壳    ${exeSize ? Math.round(exeSize / 1024) + " KB" : "?"}（含离线多键区采样音色与 Bravura 字体）`);
 if (!FAST) say(`  测试    ${totalPass} 通过 / ${totalFail} 失败（${suiteResult.filter(s => !s.skip).length} 套）`);
 say(`  校验    ${sha.slice(0, 16)}…`);
 say("────────────────────────────────────────");

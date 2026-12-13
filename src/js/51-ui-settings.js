@@ -11,10 +11,15 @@
      · 主题（深 / 浅）与 UI 主色       → state.theme / state.accent
    值都写进 store，所以刷新、换标签页、导出的链接都还能带着走。 */
 
-const TIMBRE_ORDER = ["grand", "piano", "ep", "harpsi", "organ", "pad", "tri", "sine"];
+const TIMBRE_GROUPS = [
+  { label: "真实采样", ids: ["grand", "ep", "harpsi", "organ", "pad"] },
+  { label: "波表与合成器", ids: ["analog", "fm_ep", "strings", "lead", "sine"] },
+];
+const TIMBRE_ORDER = ["grand", "ep", "harpsi", "organ", "pad", "analog", "fm_ep", "strings", "lead", "sine"];
+const TIMBRE_DEFAULT = "grand";
 
 const ACCENTS = [
-  { id: "cobalt",    cn: "钴蓝", swatch: "#5ca8e6" },
+  { id: "cobalt",    cn: "钴蓝", swatch: "#789ab8" },
   { id: "vermilion", cn: "朱砂", swatch: "#e07256" },
   { id: "celadon",   cn: "翠青", swatch: "#58b89d" },
   { id: "ochre",     cn: "赭金", swatch: "#dbb05c" },
@@ -32,6 +37,11 @@ const THEME_IDS = THEME_OPTS.map(t => t.id);
 
 const TUNING_OPTS = [{ id: "et", cn: "平均律" }, { id: "just", cn: "纯律" }];
 const A4_PRESETS = [432, 440, 442, 444];
+const VOL_KEY = "mlab-volume";
+const VOL_MIN = 0;
+const VOL_MAX = 150;
+const VOL_DEFAULT = 100;
+const MUTED_KEY = "mlab-muted";
 const REVERB_KEY = "mlab-reverb";
 const REVERB_DEFAULT = 0.2;
 const ATTACK_KEY = "mlab-attack";
@@ -58,6 +68,109 @@ function normalizeAccent(a){
     : { ice: "cobalt", blue: "cobalt", violet: "cobalt", mint: "celadon", amber: "ochre", rose: "vermilion" };
   if(a && Object.prototype.hasOwnProperty.call(fallbackMap, a)) return fallbackMap[a];
   return "cobalt";
+}
+
+function clampMasterVol(v){
+  const n = Math.round(Number(v));
+  if(!isFinite(n)) return VOL_DEFAULT;
+  return Math.max(VOL_MIN, Math.min(VOL_MAX, n));
+}
+
+function curMasterVolume(){
+  if(typeof state !== "undefined" && typeof state.volume === "number" && isFinite(state.volume)){
+    return clampMasterVol(state.volume);
+  }
+  try{
+    const raw = localStorage.getItem(VOL_KEY);
+    if(raw !== null && raw !== ""){
+      const v = parseFloat(raw);
+      if(isFinite(v)) return clampMasterVol(v);
+    }
+  }catch(_){}
+  if(typeof getMasterVolume === "function") return clampMasterVol(getMasterVolume());
+  return VOL_DEFAULT;
+}
+
+function curMasterMuted(){
+  if(typeof state !== "undefined" && typeof state.muted === "boolean"){
+    return state.muted;
+  }
+  try{
+    const raw = localStorage.getItem(MUTED_KEY);
+    if(raw === "1" || raw === "true") return true;
+    if(raw === "0" || raw === "false") return false;
+  }catch(_){}
+  if(typeof isMuted === "function") return !!isMuted();
+  return false;
+}
+
+function applyMasterVolume(vol, muted){
+  const nextVol = (vol === undefined || vol === null) ? curMasterVolume() : clampMasterVol(vol);
+  const nextMuted = (muted === undefined || muted === null) ? curMasterMuted() : !!muted;
+  if(typeof store !== "undefined" && typeof store.set === "function"){
+    store.set("volume", nextVol);
+    store.set("muted", nextMuted);
+  }
+  if(typeof state !== "undefined"){
+    state.volume = nextVol;
+    state.muted = nextMuted;
+  }
+  try{
+    localStorage.setItem(VOL_KEY, String(nextVol));
+    localStorage.setItem(MUTED_KEY, nextMuted ? "1" : "0");
+  }catch(_){}
+  if(typeof setMasterVolume === "function") setMasterVolume(nextVol);
+  if(typeof setMuted === "function") setMuted(nextMuted);
+
+  const isSilent = nextMuted || nextVol <= 0;
+  const label = isSilent ? "静音" : `${nextVol}%`;
+  const strVol = String(nextVol);
+  const pctFill = `${Math.round((nextVol / VOL_MAX) * 100)}%`;
+
+  if(typeof $ === "function"){
+    const topWrap = $("#topVolWrap");
+    if(topWrap && topWrap.classList && typeof topWrap.classList.toggle === "function"){
+      topWrap.classList.toggle("is-muted", isSilent);
+    }
+    const topRange = $("#masterVol");
+    if(topRange){
+      if(document.activeElement !== topRange) topRange.value = strVol;
+      if(topRange.style && typeof topRange.style.setProperty === "function"){
+        topRange.style.setProperty("--pct", pctFill);
+      }
+    }
+    const topVal = $("#masterVolVal");
+    if(topVal) topVal.textContent = label;
+
+    const btnMute = $("#btnMute");
+    if(btnMute){
+      if(btnMute.classList && typeof btnMute.classList.toggle === "function"){
+        btnMute.classList.toggle("is-muted", isSilent);
+      }
+      if(typeof btnMute.setAttribute === "function"){
+        btnMute.setAttribute("aria-pressed", isSilent ? "true" : "false");
+        btnMute.setAttribute("aria-label", isSilent ? "取消静音" : "静音");
+      }
+      btnMute.title = isSilent ? "取消静音" : "静音";
+      const ico = typeof icon === "function" ? icon(isSilent ? "volume-mute" : "volume") : "";
+      if(ico) btnMute.innerHTML = ico;
+    }
+
+    const setVol = $("#setVol");
+    if(setVol){
+      if(document.activeElement !== setVol) setVol.value = strVol;
+      if(setVol.style && typeof setVol.style.setProperty === "function"){
+        setVol.style.setProperty("--pct", pctFill);
+      }
+    }
+    const setVal = $("#setVolVal");
+    if(setVal) setVal.textContent = label;
+
+    const ptqVol = $("#ptqVol");
+    if(ptqVol && document.activeElement !== ptqVol) ptqVol.value = strVol;
+  }
+
+  return { volume: nextVol, muted: nextMuted };
 }
 
 function clampReverb(v){
@@ -211,16 +324,84 @@ function segInto(box, opts, cur, onPick){
   });
 }
 
+function renderTimbreGroups(box, cur, onPick){
+  if(!box) return;
+  box.innerHTML = TIMBRE_GROUPS.map(g => {
+    const btns = g.ids.map(k =>
+      `<button type="button" data-v="${k}" aria-pressed="${k === cur ? "true" : "false"}"${k === cur ? ' class="on"' : ""}>${timbreName(k)}</button>`
+    ).join("");
+    return `<div class="timbre-group"><span class="timbre-glbl">${g.label}</span><div class="timbre-gbtns">${btns}</div></div>`;
+  }).join("");
+  box.querySelectorAll("[data-v]").forEach(b => {
+    b.onclick = () => onPick(b.dataset.v);
+  });
+}
+
 function renderSettings(){
-  segInto($("#setTimbre"), TIMBRE_ORDER.map(k => ({ id: k, cn: timbreName(k) })), state.timbre || "tri", v => {
+  const curTimbre = state.timbre || TIMBRE_DEFAULT;
+  renderTimbreGroups($("#setTimbre"), curTimbre, v => {
     store.set("timbre", v);
     if(state.timbre !== v) state.timbre = v;
     setTimbre(v);
+    if(typeof SoundBankEngine !== "undefined" && SoundBankEngine
+      && typeof SoundBankEngine.hasSample === "function" && SoundBankEngine.hasSample(v)){
+      try{
+        const ctx = typeof audio === "function" ? audio() : null;
+        if(ctx && typeof SoundBankEngine.ensureLoaded === "function"){
+          SoundBankEngine.ensureLoaded(ctx, v);
+        }
+      }catch(_){}
+    }
+    const ptqT = $("#ptqTimbre");
+    if(ptqT && ptqT.value !== v) ptqT.value = v;
     renderSettings();
     previewTimbre();
   });
   const hint = $("#setTimbreHint");
-  if(hint) hint.textContent = timbreOf(state.timbre || "tri").hint;
+  if(hint) hint.textContent = timbreOf(state.timbre || TIMBRE_DEFAULT).hint;
+
+  const volEl = $("#setVol");
+  const volValEl = $("#setVolVal");
+  const curVol = curMasterVolume();
+  const curMuted = curMasterMuted();
+  if(volEl){
+    if(document.activeElement !== volEl) volEl.value = String(curVol);
+    if(volEl.style && typeof volEl.style.setProperty === "function"){
+      volEl.style.setProperty("--pct", `${Math.round((curVol / VOL_MAX) * 100)}%`);
+    }
+    if(!volEl._volBound){
+      volEl._volBound = true;
+      const commitVol = raw => {
+        const s = String(raw == null ? "" : raw).trim();
+        if(!s || !isFinite(+s)){
+          volEl.value = String(curMasterVolume());
+          return;
+        }
+        const v = clampMasterVol(+s);
+        applyMasterVolume(v, v === 0 ? true : false);
+        volEl.value = String(v);
+      };
+      volEl.oninput = () => {
+        const s = String(volEl.value || "").trim();
+        if(!s || !isFinite(+s)) return;
+        const v = clampMasterVol(+s);
+        applyMasterVolume(v, v === 0 ? true : false);
+      };
+      volEl.onchange = () => commitVol(volEl.value);
+      volEl.ondblclick = () => applyMasterVolume(VOL_DEFAULT, false);
+      if(volEl.type === "number" && typeof bindScrubNumber === "function" && typeof volEl.addEventListener === "function"){
+        bindScrubNumber(volEl, {
+          min: VOL_MIN,
+          max: VOL_MAX,
+          step: 1,
+          fineStep: 1,
+          defaultVal: VOL_DEFAULT,
+          onChange: v => applyMasterVolume(v, v === 0 ? true : false),
+        });
+      }
+    }
+  }
+  if(volValEl) volValEl.textContent = (curMuted || curVol <= 0) ? "静音" : `${curVol}%`;
 
   const rev = $("#setReverb");
   if(rev){
@@ -427,16 +608,18 @@ function openSettings(){
 
 function resetSettings(){
   const dflt = {
-    a4: 440, timbre: "tri", tuning: "et", drone: false,
+    a4: 440, timbre: TIMBRE_DEFAULT, tuning: "et", drone: false,
     theme: "dark", accent: "cobalt", reverb: REVERB_DEFAULT,
     attackMs: ATTACK_DEFAULT, releaseMs: RELEASE_DEFAULT,
+    volume: VOL_DEFAULT, muted: false,
   };
   for(const k in dflt){
     store.set(k, dflt[k]);
     if(state[k] !== dflt[k]) state[k] = dflt[k];
   }
-  setTimbre("tri");
+  setTimbre(TIMBRE_DEFAULT);
   setTuning("et", tonicObj().pc);
+  applyMasterVolume(VOL_DEFAULT, false);
   applyReverbMix(REVERB_DEFAULT);
   applyAttackMs(ATTACK_DEFAULT);
   applyReleaseMs(RELEASE_DEFAULT);
@@ -456,6 +639,7 @@ function bindSettings(){
   const pv = $("#setPreview");
   if(pv) pv.onclick = previewTimbre;
   if(typeof bindData === "function") bindData();
+  applyMasterVolume(curMasterVolume(), curMasterMuted());
   applyReverbMix(curReverbMix());
   applyAttackMs(curAttackMs());
   applyReleaseMs(curReleaseMs());

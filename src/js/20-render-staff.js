@@ -124,6 +124,85 @@ function groupMidisAttr(g){
   return ms.length ? ` data-midis="${ms.join(",")}"` : "";
 }
 
+/* 演奏台精排文字宽度估算与折行/和弦签解析（仅 opts.stageStyle === true 启用） */
+function estSvgTextW(str, fs){
+  const s = String(str == null ? "" : str);
+  if(!s.length) return 0;
+  const size = fs || 11;
+  let units = 0;
+  for(const ch of s){
+    const code = ch.charCodeAt(0);
+    if(code > 255 && ch !== "·" && ch !== "♯" && ch !== "♭" && ch !== "♮" && ch !== "°" && ch !== "ø" && ch !== "′"){
+      units += 1.04;
+    } else if(ch === "." || ch === "·" || ch === "I" || ch === "l" || ch === "|" || ch === " " || ch === "i" || ch === "'" || ch === "′"){
+      units += 0.36;
+    } else if(ch === "M" || ch === "W" || ch === "♯" || ch === "♭" || ch === "♮" || ch === "#" || ch === "b" || ch === "(" || ch === ")" || ch === "/" || ch === "°" || ch === "ø"){
+      units += 0.78;
+    } else {
+      units += 0.62;
+    }
+  }
+  return units * size * 1.12;
+}
+
+function splitNoteSubLines(sub){
+  const raw = String(sub == null ? "" : sub).trim();
+  if(!raw) return [];
+  if(!raw.includes("·")) return [raw];
+  const parts = raw.split(/\s*·\s*/).filter(Boolean);
+  if(parts.length <= 1) return [raw];
+  const fullLine = parts.join(" · ");
+  if(parts.length <= 3 && estSvgTextW(fullLine, 8.8) <= 92) return [fullLine];
+  const mid = Math.ceil(parts.length / 2);
+  return [parts.slice(0, mid).join(" · "), parts.slice(mid).join(" · ")];
+}
+
+function parseStageChordLabel(raw){
+  const s = String(raw == null ? "" : raw).trim();
+  if(!s) return {root: "", qual: "", tension: "", slash: ""};
+  if(/^[A-G](?:𝄪|𝄫|[♯♭#b]{1,2})?\d$/.test(s)){
+    return {root: s, qual: "", tension: "", slash: ""};
+  }
+  let main = s, slash = "";
+  const slIdx = s.lastIndexOf("/");
+  if(slIdx > 0){
+    const after = s.slice(slIdx);
+    if(/^\/[A-G](?:𝄪|𝄫|[♯♭#b]{1,2})?$/.test(after)){
+      main = s.slice(0, slIdx);
+      slash = after;
+    }
+  }
+  const rm = main.match(/^([A-G](?:𝄪|𝄫|[♯♭#b]{1,2})?)(.*)$/);
+  if(!rm){
+    return {root: main, qual: "", tension: "", slash};
+  }
+  const root = rm[1];
+  const rest = rm[2] || "";
+  const pm = rest.match(/^([^(]*)(\([^)]+\).*)$/);
+  if(pm){
+    return {root, qual: pm[1], tension: pm[2], slash};
+  }
+  return {root, qual: rest, tension: "", slash};
+}
+
+function stageColTextHalfW(g){
+  if(!g) return 0;
+  let halfW = 0;
+  if(g.label){
+    halfW = Math.max(halfW, (estSvgTextW(g.label, 12.2) + 22) / 2);
+  }
+  if(g.sub){
+    const lines = splitNoteSubLines(g.sub);
+    let maxLineW = 0;
+    for(const ln of lines){
+      const w = estSvgTextW(ln, 8.8);
+      if(w > maxLineW) maxLineW = w;
+    }
+    if(maxLineW > 0) halfW = Math.max(halfW, (maxLineW + 18) / 2);
+  }
+  return halfW;
+}
+
 function resolveSatbVoices(notes, clef){
   const upDef = clef === "bass" ? "T" : "S";
   const dnDef = clef === "bass" ? "B" : "A";
@@ -326,23 +405,55 @@ function drawStaff(groups, opts){
   /* 非对称槽宽 {leftW, rightW}：按真实临时记号左伸展和符头/附点右伸展分配 cx0，
      彻底消除密集升降号向左撞穿前一组符头或调号。 */
   const splitVoices = !!(opts.satb || opts.splitVoices);
+  const stageStyle = opts.stageStyle === true;
   const clefName = opts.clef || "treble";
   const layouts = groups.map(g => chordLayout(g, {BOT, TOP, f, splitVoices, clef: clefName}));
-  const geo = layouts.map(L => {
-    const need = L.leftNeed + L.rightNeed;
+  const colLeftNeeds = Array.isArray(opts.colLeftNeeds) ? opts.colLeftNeeds : null;
+  const colRightNeeds = Array.isArray(opts.colRightNeeds) ? opts.colRightNeeds : null;
+  const geo = layouts.map((L, i) => {
+    const textHalf = stageStyle ? stageColTextHalfW(groups[i]) : 0;
+    const lNeed = Math.max((colLeftNeeds && colLeftNeeds[i] != null) ? colLeftNeeds[i] : L.leftNeed, textHalf);
+    const rNeed = Math.max((colRightNeeds && colRightNeeds[i] != null) ? colRightNeeds[i] : L.rightNeed, textHalf);
+    const need = lNeed + rNeed;
     const w = Math.max(slotW, need + 0.4 * SP);
     const extra = w - need;
-    const leftW = L.leftNeed + extra * 0.5;
+    const leftW = lNeed + extra * 0.5;
     return {w, leftW, cx0: 0};
   });
   let curW = left;
   for(const it of geo){ it.cx0 = curW + it.leftW; curW += it.w; }
   const W = curW + right;
-  const minS = all.length ? Math.min(...all.map(n => n.step), BOT) : BOT;
-  const maxS = all.length ? Math.max(...all.map(n => n.step), TOP) : TOP;
+  let minS = all.length ? Math.min(...all.map(n => n.step), BOT) : BOT;
+  let maxS = all.length ? Math.max(...all.map(n => n.step), TOP) : TOP;
+  if(stageStyle){
+    groups.forEach((g, gi) => {
+      const notes = (g && g.notes) || [];
+      if(!notes.length) return;
+      const L = layouts[gi];
+      if(L.splitStems && L.splitStems.length){
+        for(const vs of L.splitStems){
+          if(notes[vs.idx] && notes[vs.idx].whole) continue;
+          if(vs.up) maxS = Math.max(maxS, Math.max(vs.step + 7, BOT + 4));
+          else minS = Math.min(minS, Math.min(vs.step - 7, BOT + 4));
+        }
+      } else if(!notes.every(n => n.whole)){
+        if(L.up) maxS = Math.max(maxS, Math.max(L.hiS + 7, BOT + 4));
+        else minS = Math.min(minS, Math.min(L.loS - 7, BOT + 4));
+      }
+    });
+  }
   const lo = minS - 3, hi = maxS + 3;
-  const padT = opts.padTop != null ? opts.padTop : 25;
-  const padB = opts.padBot != null ? opts.padBot : 27;
+  const hasStageLabel = stageStyle && groups.some(g => g && g.label);
+  const maxStageSubLines = stageStyle
+    ? groups.reduce((mx, g) => Math.max(mx, (g && g.sub) ? splitNoteSubLines(g.sub).length : 0), 0)
+    : 0;
+  let padT = opts.padTop != null ? opts.padTop : 25;
+  let padB = opts.padBot != null ? opts.padBot : 27;
+  if(hasStageLabel && padT < 36) padT = 36;
+  if(maxStageSubLines > 0){
+    const wantBot = maxStageSubLines >= 2 ? 44 : 32;
+    if(padB < wantBot) padB = wantBot;
+  }
   const H = (hi - lo) * HALF + padT + padB;
   const y = s => (hi - s) * HALF + padT;
   let o = "";
@@ -385,8 +496,38 @@ function drawStaff(groups, opts){
     // mark：给每组包一个带全局唯一序号的 <g>，播放时按序号高亮并支持点击试听
     o += opts.mark ? `<g class="ch" data-gi="${giOff + gi}"${groupMidisAttr(g)}>${body}</g>` : body;
     // label/sub 可能来自 URL 或备份导入的借用和弦，拼进 SVG 文本节点前必须转义
-    if(g.label) o += `<text class="lab" x="${cx}" y="15">${escapeHtml(g.label)}</text>`;
-    if(g.sub) o += `<text class="cnm" x="${cx}" y="${H - 9}">${escapeHtml(g.sub)}</text>`;
+    if(stageStyle){
+      if(g.label){
+        const tagW = Math.max(26, estSvgTextW(g.label, 12.2) + 10);
+        const tagH = 19;
+        const tagX = cx - tagW / 2;
+        const tagY = 4;
+        const tagCls = g.active ? "ptq-tag-bg is-active" : "ptq-tag-bg";
+        const parsed = parseStageChordLabel(g.label);
+        let spans = "";
+        if(parsed.root) spans += `<tspan class="ptq-chord-root">${escapeHtml(parsed.root)}</tspan>`;
+        if(parsed.qual) spans += `<tspan class="ptq-chord-qual">${escapeHtml(parsed.qual)}</tspan>`;
+        if(parsed.tension) spans += `<tspan class="ptq-chord-sup" dy="-2.2">${escapeHtml(parsed.tension)}</tspan>`;
+        if(parsed.slash) spans += `<tspan class="ptq-chord-slash"${parsed.tension ? ' dy="2.2"' : ""}>${escapeHtml(parsed.slash)}</tspan>`;
+        o += `<rect class="${tagCls}" x="${tagX.toFixed(1)}" y="${tagY}" width="${tagW.toFixed(1)}" height="${tagH}" rx="4.5"/>`;
+        o += `<text class="ptq-chord-lbl" x="${cx.toFixed(1)}" y="${(tagY + 13.5).toFixed(1)}">${spans}</text>`;
+      }
+      if(g.sub){
+        const lines = splitNoteSubLines(g.sub);
+        const baseY = maxStageSubLines >= 2 ? (H - 22) : (H - 10);
+        if(lines.length === 1){
+          o += `<text class="ptq-sv-notes" x="${cx.toFixed(1)}" y="${baseY.toFixed(1)}">${escapeHtml(lines[0])}</text>`;
+        } else if(lines.length >= 2){
+          const tspans = lines.map((ln, li) =>
+            `<tspan x="${cx.toFixed(1)}"${li > 0 ? ' dy="11.5"' : ""}>${escapeHtml(ln)}</tspan>`
+          ).join("");
+          o += `<text class="ptq-sv-notes" x="${cx.toFixed(1)}" y="${baseY.toFixed(1)}">${tspans}</text>`;
+        }
+      }
+    } else {
+      if(g.label) o += `<text class="lab" x="${cx}" y="15">${escapeHtml(g.label)}</text>`;
+      if(g.sub) o += `<text class="cnm" x="${cx}" y="${H - 9}">${escapeHtml(g.sub)}</text>`;
+    }
     // 声部进行违规：在标签上方点一个小红点（只有进行台的四声部会传 warn）
     if(g.warn) o += `<circle class="warn" cx="${cx}" cy="${(g.label ? 3 : 8)}" r="2.6"/>`;
   });
@@ -1254,6 +1395,21 @@ function drawGrand(trebleGroups, bassGroups, opts){
       extraT = {plan: planT, share: share, itemLayouts: layT, fixedF: f};
       extraB = {plan: planB, share: share, itemLayouts: layB, fixedF: f};
     }
+  } else if((opts.alignColumns === true || opts.stageStyle === true) && !opts.meter && trebleGroups.length === bassGroups.length){
+    const nodes = trebleGroups.concat(bassGroups).flatMap(g => (g && g.notes) || []);
+    const f = opts.fixedF !== undefined ? opts.fixedF : bestKeySig(opts.keyNotes || nodes).f;
+    const clefW = Math.max(STAVES.treble.clefW, STAVES.bass.clefW);
+    const stageStyle = opts.stageStyle === true;
+    const colLeftNeeds = [], colRightNeeds = [];
+    for(let i = 0; i < trebleGroups.length; i++){
+      const layT = chordLayout(trebleGroups[i], {BOT: STAVES.treble.bot, TOP: STAVES.treble.top, f, splitVoices, clef: "treble"});
+      const layB = chordLayout(bassGroups[i], {BOT: STAVES.bass.bot, TOP: STAVES.bass.top, f, splitVoices, clef: "bass"});
+      const textHalf = stageStyle ? Math.max(stageColTextHalfW(trebleGroups[i]), stageColTextHalfW(bassGroups[i])) : 0;
+      colLeftNeeds.push(Math.max(layT.leftNeed, layB.leftNeed, textHalf));
+      colRightNeeds.push(Math.max(layT.rightNeed, layB.rightNeed, textHalf));
+    }
+    extraT = {fixedF: f, clefW, colLeftNeeds, colRightNeeds};
+    extraB = {fixedF: f, clefW, colLeftNeeds, colRightNeeds};
   }
 
   const tg = drawStaff(trebleGroups, Object.assign({}, opts, {clef: "treble", scale: 1, padBot: 6}, extraT));
@@ -1348,10 +1504,9 @@ function staffChordGroups(){
   return gs;
 }
 
-/* 调号：七声照旧（音阶本身就是某个调的关系调）；
-   非七声照用户定的规则——以调式根音为准，按大小调色彩挂大调或小调的调号。 */
+/* 调号：全部 60 条调式（含中古/衍生/和声/旋律/现代/民族）统一走 keyFifthsFor，
+   按同主音本位自然大/小调定调号，变化音以显式临时升降号标出。 */
 function modeKeyNotes(){
   const m = activeMode(), t = tonicObj();
-  if(m.pcs.length === 7) return spell(m, t).map(s => ({li: s.li, nacc: s.nacc}));
   return keyNotesOfFifths(keyFifthsFor(m, t));
 }

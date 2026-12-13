@@ -22,16 +22,19 @@ const FILES = [
   "35-ui-instruments.js",
 ];
 
+const stateStub = { accPref: "flat" };
+
 function loadModules() {
   const code = FILES.map(f => readFileSync(join(jsDir, f), "utf8")).join("\n");
   const factory = new Function(
+    "state",
     code +
-      "\nreturn {MODES,TONICS,IONIAN,spell,charNotes,ICONS,icon,bindScrubNumber," +
+      "\nreturn {MODES,TONICS,IONIAN,spell,charNotes,identifyChord,ICONS,icon,bindScrubNumber," +
       "GUITAR_STANDARD_TUNING,GUITAR_STRING_NAMES,GUITAR_FRET_COUNT,GUITAR_INLAY_FRETS," +
       "buildInstrumentModel,buildPianoLayout,buildGuitarMatrix,renderInstrumentStrip," +
-      "highlightInstrumentMidi,highlightMidi,bindStaffInstrumentBridge};"
+      "highlightInstrumentMidi,highlightMidi,setInstrumentLiveMidis,bindStaffInstrumentBridge};"
   );
-  return factory();
+  return factory(stateStub);
 }
 
 const M = loadModules();
@@ -149,7 +152,7 @@ const REQUIRED_ICONS = [
   "morph", "map", "quiz", "stage", "deck",
   "midi", "export", "settings", "sun", "moon",
   "plus", "close", "trash", "lock", "unlock",
-  "fix", "up", "down", "volume", "keyboard",
+  "fix", "up", "down", "volume", "volume-mute", "pin", "keyboard",
   "link", "backup", "info", "search", "check",
   "warning", "chevron-right", "capture", "sliders",
 ];
@@ -157,7 +160,7 @@ const REQUIRED_ICONS = [
 // Unicode 表情与装饰象形符检测（允许合法乐理符号 ♯ ♭ ♮ ° ø 与常规中文/ASCII）
 const EMOJI_OR_PICTO_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u25B6\u25A0\u2726\uFE0F]/u;
 
-test("图标库：39 个必需图标齐全、合法 SVG、零 emoji", () => {
+test("图标库：41 个必需图标（含 volume-mute / pin）齐全、合法 SVG、零 emoji", () => {
   for (const name of REQUIRED_ICONS) {
     assert.ok(M.ICONS[name], `缺少图标: ${name}`);
     const svg = M.icon(name, "sm");
@@ -351,13 +354,13 @@ test("钢琴键盘：2 个八度白黑键比例排布、特征音/和弦音标�
   assert.ok(d4.classList.contains("tonic"));
   assert.ok(d4.classList.contains("chord"));
   assert.ok(d4.classList.contains("active"));
-  assert.ok(container.innerHTML.includes('class="pk-badge"'));
+  assert.ok(container.innerHTML.includes("k-badge-tonic") && container.innerHTML.includes("pk-badge"));
 
   // B3 (59) & B4 (71): D Dorian 特征音（大六度）
   const b3 = keys.find(k => k.dataset.midi === "59");
   assert.ok(b3.classList.contains("in"));
   assert.ok(b3.classList.contains("char"));
-  assert.ok(container.innerHTML.includes('class="pk-char-dot"'));
+  assert.ok(container.innerHTML.includes("k-badge-char") && container.innerHTML.includes("pk-char-dot"));
 
   // 按住鼠标滑奏：pointerdown D4 -> pointerover E4 -> pointerup -> pointerover F4（松开后不再触发）
   const e4 = keys.find(k => k.dataset.midi === "64");
@@ -418,4 +421,152 @@ test("半音条与五线谱双向高亮桥接", () => {
   assert.ok(bCell.classList.contains("hl"));
   staff.dispatchEvent({ type: "pointerout", target: staffGi2 });
   assert.ok(!bCell.classList.contains("hl"));
+});
+
+test("v2.1 强提示真材质钢琴：毡条、三层大字标注（主/特征/属/下属 + 根/3音/5音/7音）与调内外分离", () => {
+  // C Dorian：主音 C(0)、下属 F(5)、属 G(7)、特征音大六度 A(9)；选中和弦 Cm7 [0, 3, 7, 10]
+  const dorian = M.MODES.find(m => m.id === "dor");
+  assert.ok(dorian);
+  const container = createMockElement("div");
+  M.renderInstrumentStrip(container, {
+    mode: "piano",
+    modeObj: dorian,
+    tonic: { pc: 0, li: 0, acc: 0 },
+    chordPcs: [0, 3, 7, 10],
+  });
+
+  const html = container.innerHTML;
+  assert.ok(html.includes('class="inst-felt"'), "应包含顶部暗酒红毡条 .inst-felt");
+  assert.equal(container.querySelectorAll(".inst-wk").length, 15, "应有 15 颗白键 .inst-wk");
+  assert.equal(container.querySelectorAll(".inst-bk").length, 10, "应有 10 颗黑键 .inst-bk");
+  assert.ok(container.querySelectorAll(".pk.in").length > 0, "应标注调内键 .in");
+  assert.ok(container.querySelectorAll(".pk.out").length > 0, "应标注调外键 .out");
+
+  // 三层信息结构：.k-badge + .k-deg + .k-note + .k-bar
+  assert.ok(html.includes("k-badge-tonic") && html.includes(">主<"), "应标主音角标");
+  assert.ok(html.includes("k-badge-char") && html.includes(">特征<"), "应标特征音角标");
+  assert.ok(html.includes("k-badge-dom") && html.includes(">属<"), "应标属音角标");
+  assert.ok(html.includes("k-badge-sub") && html.includes(">下属<"), "应标下属音角标");
+  assert.ok(html.includes(">根<"), "应标和弦根音");
+  assert.ok(html.includes(">3音<"), "应标和弦3音");
+  assert.ok(html.includes(">5音<"), "应标和弦5音");
+  assert.ok(html.includes(">7音<"), "应标和弦7音");
+  assert.ok(html.includes('class="k-deg"'), "应包含 .k-deg");
+  assert.ok(html.includes('class="k-note"'), "应包含 .k-note");
+  assert.ok(html.includes('class="k-bar"'), "应包含 .k-bar");
+
+  // 显式 chordMap 覆盖和弦角标
+  const container2 = createMockElement("div");
+  M.renderInstrumentStrip(container2, {
+    mode: "piano",
+    modeObj: dorian,
+    tonic: { pc: 0, li: 0, acc: 0 },
+    chordMap: { 0: "根", 3: "3音", 7: "5音", 10: "7音" },
+  });
+  assert.ok(container2.innerHTML.includes(">根<") && container2.innerHTML.includes(">7音<"));
+});
+
+test("v2.1 setInstrumentLiveMidis：同音高精确点亮、跨八度折返点亮与 #instLivePill 实时单音/和弦反馈", () => {
+  const ionian = M.MODES.find(m => m.id === "ion");
+  assert.ok(ionian);
+  const pill = createMockElement("div");
+  pill.textContent = "图例";
+
+  // 1. piano 模式（可见范围 C3=48..C5=72）
+  const pianoBox = createMockElement("div");
+  M.renderInstrumentStrip(pianoBox, {
+    mode: "piano",
+    modeObj: ionian,
+    tonic: { pc: 0, li: 0, acc: 0 },
+    livePillEl: pill,
+  });
+
+  // 同音高精准点亮 C4 (60)
+  const r1 = M.setInstrumentLiveMidis(pianoBox, [60], { livePillEl: pill });
+  assert.equal(r1.exactMatched, 1);
+  assert.equal(r1.wrappedMatched, 0);
+  const c4 = pianoBox.querySelector('[data-midi="60"]');
+  assert.ok(c4.classList.contains("is-pressed"));
+  assert.ok(!c4.classList.contains("is-oct-wrap"));
+  assert.ok(pill.classList.contains("is-live"));
+  assert.ok(pill.textContent.includes("C4") && pill.textContent.includes("主音"));
+
+  // 跨八度折返点亮 C2 (36 < 48)：点亮所有 pc=0 琴键并打 .is-oct-wrap，同时胶囊显示真实八度 C2
+  const r2 = M.setInstrumentLiveMidis(pianoBox, [36], { livePillEl: pill });
+  assert.equal(r2.exactMatched, 0);
+  assert.equal(r2.wrappedMatched, 3); // C3, C4, C5
+  assert.ok(c4.classList.contains("is-pressed"));
+  assert.ok(c4.classList.contains("is-oct-wrap"));
+  assert.ok(pill.textContent.includes("C2"), `胶囊应显示真实八度 C2，实得: ${pill.textContent}`);
+
+  // 多音实时和弦识别：F4 A4 C5 Eb5 -> F7
+  const r3 = M.setInstrumentLiveMidis(pianoBox, [65, 69, 72, 75], { livePillEl: pill });
+  assert.equal(r3.exactMatched, 3); // 65, 69, 72 在 48..72 内
+  assert.equal(r3.wrappedMatched, 2); // 75 (Eb5) 折返点亮 Eb3, Eb4
+  assert.ok(pill.textContent.includes("实时和弦："), `应显示实时和弦，实得: ${pill.textContent}`);
+  assert.ok(pill.textContent.includes("F7"), `应识别出 F7，实得: ${pill.textContent}`);
+
+  // 松键清空（immediate 立即恢复默认文案）
+  M.setInstrumentLiveMidis(pianoBox, [], { livePillEl: pill, immediate: true });
+  assert.ok(!c4.classList.contains("is-pressed"));
+  assert.ok(!c4.classList.contains("is-oct-wrap"));
+  assert.ok(!pill.classList.contains("is-live"));
+  assert.equal(pill.textContent, "图例");
+
+  // 2. guitar 模式与 strip 模式同样支持 setInstrumentLiveMidis（含跨八度折返）
+  const guitarBox = createMockElement("div");
+  M.renderInstrumentStrip(guitarBox, {
+    mode: "guitar",
+    modeObj: ionian,
+    tonic: { pc: 0, li: 0, acc: 0 },
+  });
+  const rg = M.setInstrumentLiveMidis(guitarBox, [60], { livePillEl: pill });
+  assert.ok(rg.exactMatched >= 2, "吉他指板上 C4(60) 至少出现在 2 个品位");
+  assert.ok(guitarBox.querySelector('[data-midi="60"]').classList.contains("is-pressed"));
+
+  const stripBox = createMockElement("div");
+  M.renderInstrumentStrip(stripBox, {
+    mode: "strip",
+    modeObj: ionian,
+    tonic: { pc: 0, li: 0, acc: 0 },
+  });
+  const rs = M.setInstrumentLiveMidis(stripBox, [24], { livePillEl: pill }); // C1 跨八度折返
+  assert.equal(rs.exactMatched, 0);
+  assert.equal(rs.wrappedMatched, 2); // 48(C3) 与 60(C4)
+  assert.ok(stripBox.querySelector('[data-midi="48"]').classList.contains("is-oct-wrap"));
+});
+
+test("实时发声胶囊接入 state.accPref：调外单音与多音和弦遵循升降号倾向，调内音保留调式真实拼写", () => {
+  const lydian = M.MODES.find(m => m.id === "lyd");
+  assert.ok(lydian);
+  const pill = createMockElement("div");
+  const pianoBox = createMockElement("div");
+  M.renderInstrumentStrip(pianoBox, {
+    mode: "piano",
+    modeObj: lydian,
+    tonic: { pc: 0, li: 0, acc: 0 },
+    livePillEl: pill,
+  });
+
+  // 默认 flat 倾向：C Lydian 调外单音 pc=1 (61) 显示 Db4，调内特征音 F#4 (66) 仍保留调式真实拼写 F#4
+  stateStub.accPref = "flat";
+  M.setInstrumentLiveMidis(pianoBox, [61], { livePillEl: pill });
+  assert.ok(pill.textContent.includes("Db4（调外音）"), `flat 下调外单音应为 Db4，实得: ${pill.textContent}`);
+
+  M.setInstrumentLiveMidis(pianoBox, [66], { livePillEl: pill });
+  assert.ok(pill.textContent.includes("F#4") && pill.textContent.includes("特征音"), `调内音应保留真实拼写 F#4，实得: ${pill.textContent}`);
+
+  // flat 下多音和弦 [61, 65, 68] -> Db
+  M.setInstrumentLiveMidis(pianoBox, [61, 65, 68], { livePillEl: pill });
+  assert.ok(pill.textContent.includes("实时和弦：Db"), `flat 下应识别为 Db 和弦，实得: ${pill.textContent}`);
+
+  // 切为 sharp 倾向：调外单音 61 显示 C#4，多音和弦 [61, 65, 68] -> C#
+  stateStub.accPref = "sharp";
+  M.setInstrumentLiveMidis(pianoBox, [61], { livePillEl: pill });
+  assert.ok(pill.textContent.includes("C#4（调外音）"), `sharp 下调外单音应为 C#4，实得: ${pill.textContent}`);
+
+  M.setInstrumentLiveMidis(pianoBox, [61, 65, 68], { livePillEl: pill });
+  assert.ok(pill.textContent.includes("实时和弦：C#"), `sharp 下应识别为 C# 和弦，实得: ${pill.textContent}`);
+
+  stateStub.accPref = "flat";
 });

@@ -32,6 +32,9 @@ const MODULES = [
       const wantCol = (typeof state !== "undefined" && state) ? !!state.libCollapsed : false;
       const lib = document.getElementById("libPanel");
       if(lib) lib.classList.toggle("is-collapsed", wantCol);
+      if(typeof state !== "undefined" && state && state.stagePinned && typeof renderPianoStage === "function"){
+        renderPianoStage();
+      }
     } },
 ];
 

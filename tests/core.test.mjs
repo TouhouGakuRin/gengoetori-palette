@@ -30,7 +30,7 @@ export function loadCore(stateOver) {
     "state",
     code +
       "\nreturn {MODES,TONICS,spell,chordOf,chordVoicing,chordDegrees,chordSize,distance,brightness,brightScore,charNotes," +
-      "pentaMode,PENTA_NAMES,PENTA_BASE,PENTA_IDS,PENTA_PRESETS,BEGINNER_GROUPS,beginnerGroupOf,identifyChord," +
+      "pentaMode,PENTA_NAMES,PENTA_BASE,PENTA_IDS,PENTA_PRESETS,BEGINNER_GROUPS,beginnerGroupOf,identifyChord,spellChordCollection,chordIntervalLetterOffset," +
       "bestKeySig,keySigName,tritones,buildMidi,vlq,TPQ,octaveFor,midiName,noteName,INV_LABEL,IONIAN,degLabel,sizeCap,chordDegreeMax,symbolOf};"
   );
   return factory(Object.assign({}, stateStub, stateOver));
@@ -597,4 +597,234 @@ test("identifyChord：空输入返回 null，三/七/九和弦、转位斜杠低
   const noTonic = ML.identifyChord([60, 64, 67]);
   assert.equal(noTonic.symbol, "C");
   assert.equal(noTonic.degrees, "");
+});
+
+test("spellChordCollection：三度拼写保底防错（Gm/Ab 恒正拼，F#/Gb 与 D#m/Ebm 随 accPref 切换，dim/aug/dim7 与单音一致）", () => {
+  const LPC_ARR = [0, 2, 4, 5, 7, 9, 11];
+  const checkInvariants = (res) => {
+    assert.equal(res.noteStr, res.notes.map(n => n.name).join(" "));
+    assert.deepEqual(res.treble, res.notes.filter(n => n.midi >= 60));
+    assert.deepEqual(res.bass, res.notes.filter(n => n.midi < 60));
+    assert.equal(res.treble.length + res.bass.length, res.notes.length);
+    for (const n of res.notes) {
+      assert.equal(n.step, n.li + 7 * n.oct);
+      assert.equal(((LPC_ARR[n.li] + n.nacc) % 12 + 12) % 12, ((n.midi % 12) + 12) % 12);
+    }
+  };
+
+  // 空输入兜底
+  const empty = ML.spellChordCollection([]);
+  assert.equal(empty.symbol, "");
+  assert.deepEqual(empty.notes, []);
+
+  // Gm (G2 D3 G3 Bb3)：无论 sharp 或 flat 恒拼 B♭3，绝不出现 A♯
+  for (const accPref of ["sharp", "flat"]) {
+    const gm = ML.spellChordCollection([43, 50, 55, 58], { accPref });
+    checkInvariants(gm);
+    assert.equal(gm.symbol, "Gm");
+    assert.equal(gm.id.symbol, "Gm");
+    assert.equal(gm.noteStr, "G2 D3 G3 B♭3");
+    assert.equal(gm.compactSub, "G D B♭");
+    assert.equal(gm.noteStr.includes("A♯"), false);
+  }
+
+  // Ab (Ab2 Eb3 Ab3 C4)：无论 sharp 或 flat 恒拼 A♭2 E♭3 A♭3 C4，绝不出现 G♯/D♯
+  for (const accPref of ["sharp", "flat"]) {
+    const ab = ML.spellChordCollection([44, 51, 56, 60], { accPref });
+    checkInvariants(ab);
+    assert.equal(ab.symbol, "Ab");
+    assert.equal(ab.id.symbol, "Ab");
+    assert.equal(ab.noteStr, "A♭2 E♭3 A♭3 C4");
+    assert.equal(ab.treble.length, 1);
+    assert.equal(ab.treble[0].name, "C4");
+    assert.deepEqual(ab.bass.map(n => n.name), ["A♭2", "E♭3", "A♭3"]);
+  }
+
+  // F#/Gb 大三和弦与转位严格随 accPref 切换
+  const fs = ML.spellChordCollection([54, 58, 61], { accPref: "sharp" });
+  checkInvariants(fs);
+  assert.equal(fs.symbol, "F#");
+  assert.equal(fs.noteStr, "F♯3 A♯3 C♯4");
+
+  const gb = ML.spellChordCollection([54, 58, 61], { accPref: "flat" });
+  checkInvariants(gb);
+  assert.equal(gb.symbol, "Gb");
+  assert.equal(gb.noteStr, "G♭3 B♭3 D♭4");
+
+  const fsSlash = ML.spellChordCollection([58, 61, 66], { accPref: "sharp" });
+  checkInvariants(fsSlash);
+  assert.equal(fsSlash.symbol, "F#/A#");
+  assert.equal(fsSlash.noteStr, "A♯3 C♯4 F♯4");
+
+  const gbSlash = ML.spellChordCollection([58, 61, 66], { accPref: "flat" });
+  checkInvariants(gbSlash);
+  assert.equal(gbSlash.symbol, "Gb/Bb");
+  assert.equal(gbSlash.noteStr, "B♭3 D♭4 G♭4");
+
+  // D#m/Ebm 小三和弦严格随 accPref 切换
+  const dsm = ML.spellChordCollection([51, 54, 58], { accPref: "sharp" });
+  checkInvariants(dsm);
+  assert.equal(dsm.symbol, "D#m");
+  assert.equal(dsm.noteStr, "D♯3 F♯3 A♯3");
+
+  const ebm = ML.spellChordCollection([51, 54, 58], { accPref: "flat" });
+  checkInvariants(ebm);
+  assert.equal(ebm.symbol, "Ebm");
+  assert.equal(ebm.noteStr, "E♭3 G♭3 B♭3");
+
+  // Cdim / Caug / Bdim7
+  const cdim = ML.spellChordCollection([60, 63, 66], { accPref: "sharp" });
+  checkInvariants(cdim);
+  assert.equal(cdim.symbol, "Cdim");
+  assert.equal(cdim.noteStr, "C4 E♭4 G♭4");
+
+  const caug = ML.spellChordCollection([60, 64, 68], { accPref: "flat" });
+  checkInvariants(caug);
+  assert.equal(caug.symbol, "Caug");
+  assert.equal(caug.noteStr, "C4 E4 G♯4");
+
+  const bdim7 = ML.spellChordCollection([59, 62, 65, 68], { accPref: "sharp" });
+  checkInvariants(bdim7);
+  assert.equal(bdim7.symbol, "Bdim7");
+  assert.equal(bdim7.noteStr, "B3 D4 F4 A♭4");
+
+  // 单音严格随 accPref 切换，且开启 followKey 时调内音采用调式拼写
+  const sSharp = ML.spellChordCollection([61], { accPref: "sharp" });
+  checkInvariants(sSharp);
+  assert.equal(sSharp.symbol, "C#");
+  assert.equal(sSharp.noteStr, "C♯4");
+
+  const sFlat = ML.spellChordCollection([61], { accPref: "flat" });
+  checkInvariants(sFlat);
+  assert.equal(sFlat.symbol, "Db");
+  assert.equal(sFlat.noteStr, "D♭4");
+
+  const ion = ML.MODES.find(m => m.id === "ion");
+  const gTonic = ML.TONICS.find(t => t.pc === 7);
+  const inKeyFSharp = ML.spellChordCollection([66], {
+    accPref: "flat",
+    followKey: true,
+    mode: ion,
+    tonic: gTonic,
+    fixedF: 1,
+  });
+  checkInvariants(inKeyFSharp);
+  assert.equal(inKeyFSharp.symbol, "F#");
+  assert.equal(inKeyFSharp.noteStr, "F♯4");
+});
+
+test("spellChordCollection：Tension 和弦符号与音级度数 1-to-1 强锁定及防同字母碰撞", () => {
+  const shortNames = (midis, accPref) =>
+    ML.spellChordCollection(midis, { accPref }).notes.map(n => n.shortName);
+  const distinctLetters = (res) => new Set(res.notes.map(n => n.li)).size === res.notes.length;
+
+  // 白键根音 Tension 和弦：无论 sharp/flat 恒锁定功能度数，绝不受 accPref 误伤
+  for (const accPref of ["sharp", "flat"]) {
+    // C7(b9) 全音与省五音：b9 恒为 D♭（绝不写 C♯）
+    const c7b9 = ML.spellChordCollection([60, 64, 67, 70, 73], { accPref });
+    assert.equal(c7b9.symbol, "C7(b9)");
+    assert.deepEqual(c7b9.notes.map(n => n.shortName), ["C", "E", "G", "B♭", "D♭"]);
+    assert.ok(distinctLetters(c7b9));
+    assert.deepEqual(shortNames([60, 64, 70, 73], accPref), ["C", "E", "B♭", "D♭"]);
+
+    // F7(b9)：b9 恒为 G♭
+    const f7b9 = ML.spellChordCollection([53, 57, 60, 63, 66], { accPref });
+    assert.equal(f7b9.symbol, "F7(b9)");
+    assert.deepEqual(f7b9.notes.map(n => n.shortName), ["F", "A", "C", "E♭", "G♭"]);
+    assert.ok(distinctLetters(f7b9));
+
+    // C7(#9) 全音与省五音：#9 恒为 D♯（不与 E 撞字母）
+    const c7s9 = ML.spellChordCollection([60, 64, 67, 70, 75], { accPref });
+    assert.equal(c7s9.symbol, "C7(#9)");
+    assert.deepEqual(c7s9.notes.map(n => n.shortName), ["C", "E", "G", "B♭", "D♯"]);
+    assert.ok(distinctLetters(c7s9));
+    assert.deepEqual(shortNames([60, 64, 70, 75], accPref), ["C", "E", "B♭", "D♯"]);
+
+    // G7(#9)：#9 恒为 A♯（不与 B 撞字母）
+    const g7s9 = ML.spellChordCollection([55, 59, 62, 65, 70], { accPref });
+    assert.equal(g7s9.symbol, "G7(#9)");
+    assert.deepEqual(g7s9.notes.map(n => n.shortName), ["G", "B", "D", "F", "A♯"]);
+    assert.ok(distinctLetters(g7s9));
+
+    // E7(#9)：#9 恒为 F♯♯（不与 G♯ 撞字母）
+    const e7s9 = ML.spellChordCollection([52, 56, 59, 62, 67], { accPref });
+    assert.equal(e7s9.symbol, "E7(#9)");
+    assert.deepEqual(e7s9.notes.map(n => n.shortName), ["E", "G♯", "B", "D", "F♯♯"]);
+    assert.ok(distinctLetters(e7s9));
+
+    // Cmaj7(#11) 全音与省五音：#11 恒为 F♯（不与 G 撞字母）
+    const cmaj7s11 = ML.spellChordCollection([60, 64, 67, 71, 78], { accPref });
+    assert.equal(cmaj7s11.symbol, "Cmaj7(#11)");
+    assert.deepEqual(cmaj7s11.notes.map(n => n.shortName), ["C", "E", "G", "B", "F♯"]);
+    assert.ok(distinctLetters(cmaj7s11));
+    assert.deepEqual(shortNames([60, 64, 71, 78], accPref), ["C", "E", "B", "F♯"]);
+
+    // Fmaj7(#11)：#11 恒为 B♮（绝不写 C♭）
+    const fmaj7s11 = ML.spellChordCollection([53, 57, 60, 64, 71], { accPref });
+    assert.equal(fmaj7s11.symbol, "Fmaj7(#11)");
+    assert.deepEqual(fmaj7s11.notes.map(n => n.shortName), ["F", "A", "C", "E", "B"]);
+    assert.ok(distinctLetters(fmaj7s11));
+
+    // C7(b13)：b13 恒为 A♭（不与 G 撞字母）；C7(#5) 与 Caug 恒为 G♯
+    const c7b13 = ML.spellChordCollection([60, 64, 67, 70, 80], { accPref });
+    assert.equal(c7b13.symbol, "C7(b13)");
+    assert.deepEqual(c7b13.notes.map(n => n.shortName), ["C", "E", "G", "B♭", "A♭"]);
+    assert.ok(distinctLetters(c7b13));
+    assert.deepEqual(shortNames([60, 64, 68, 70], accPref), ["C", "E", "G♯", "B♭"]);
+
+    // Cdim7：bb7 恒为 B♭♭；Bdim7：bb7 恒为 A♭
+    const cdim7 = ML.spellChordCollection([60, 63, 66, 69], { accPref });
+    assert.equal(cdim7.symbol, "Cdim7");
+    assert.deepEqual(cdim7.notes.map(n => n.shortName), ["C", "E♭", "G♭", "B♭♭"]);
+    assert.ok(distinctLetters(cdim7));
+
+    // 黑键根音连同全部 Tension 整体择优：Abmaj7(#11)、Ebmaj9、F#m9 恒取最优可读根音
+    const abMaj7s11 = ML.spellChordCollection([56, 60, 63, 67, 74], { accPref });
+    assert.equal(abMaj7s11.symbol, "Abmaj7(#11)");
+    assert.deepEqual(abMaj7s11.notes.map(n => n.shortName), ["A♭", "C", "E♭", "G", "D"]);
+    assert.ok(distinctLetters(abMaj7s11));
+
+    const ebMaj9 = ML.spellChordCollection([51, 55, 58, 62, 65], { accPref });
+    assert.equal(ebMaj9.symbol, "Ebmaj9");
+    assert.deepEqual(ebMaj9.notes.map(n => n.shortName), ["E♭", "G", "B♭", "D", "F"]);
+    assert.ok(distinctLetters(ebMaj9));
+
+    const fsMin9 = ML.spellChordCollection([54, 57, 61, 64, 68], { accPref });
+    assert.equal(fsMin9.symbol, "F#m9");
+    assert.deepEqual(fsMin9.notes.map(n => n.shortName), ["F♯", "A", "C♯", "E", "G♯"]);
+    assert.ok(distinctLetters(fsMin9));
+  }
+
+  // 真正平手项 D#m7 / Ebm7 严格由 accPref 决胜
+  const dsm7 = ML.spellChordCollection([51, 54, 58, 61], { accPref: "sharp" });
+  assert.equal(dsm7.symbol, "D#m7");
+  assert.deepEqual(dsm7.notes.map(n => n.shortName), ["D♯", "F♯", "A♯", "C♯"]);
+
+  const ebm7 = ML.spellChordCollection([51, 54, 58, 61], { accPref: "flat" });
+  assert.equal(ebm7.symbol, "Ebm7");
+  assert.deepEqual(ebm7.notes.map(n => n.shortName), ["E♭", "G♭", "B♭", "D♭"]);
+
+  // 防同字母碰撞：[0,4,6,8,10] 与 [0,1,4,6,8,10] 无纯五度且 6/8 同现，升向配 (#11,#5)、降向配 (b5,b13)
+  const altSharp = ML.spellChordCollection([60, 64, 66, 68, 70], { accPref: "sharp" });
+  assert.equal(altSharp.symbol, "C7(#11·#5)");
+  assert.deepEqual(altSharp.notes.map(n => n.shortName), ["C", "E", "F♯", "G♯", "B♭"]);
+  assert.ok(distinctLetters(altSharp), "升向 7alt 绝不能五度字母碰撞");
+
+  const altFlat = ML.spellChordCollection([60, 64, 66, 68, 70], { accPref: "flat" });
+  assert.equal(altFlat.symbol, "C7(b5·b13)");
+  assert.deepEqual(altFlat.notes.map(n => n.shortName), ["C", "E", "G♭", "A♭", "B♭"]);
+  assert.ok(distinctLetters(altFlat), "降向 7alt 绝不能五度字母碰撞");
+
+  const altB9Flat = ML.spellChordCollection([60, 61, 64, 66, 68, 70], { accPref: "flat" });
+  assert.equal(altB9Flat.symbol, "C7(b9·b5·b13)");
+  assert.deepEqual(altB9Flat.notes.map(n => n.shortName), ["C", "D♭", "E", "G♭", "A♭", "B♭"]);
+  assert.ok(distinctLetters(altB9Flat), "降向 7(b9·b5·b13) 绝不能字母碰撞");
+
+  // 无七音利底亚加升十一 [0,4,6,7]（#236 P2 回归）：括号与斜杠低音自洽
+  for (const accPref of ["sharp", "flat"]) {
+    const cAddS11 = ML.spellChordCollection([42, 48, 52, 55], { accPref });
+    assert.equal(cAddS11.symbol, "C(add#11)/F#");
+    assert.equal(cAddS11.noteStr, "F♯2 C3 E3 G3");
+    assert.ok(distinctLetters(cAddS11));
+  }
 });

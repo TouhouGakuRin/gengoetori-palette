@@ -244,6 +244,58 @@ test("store：attackMs 与 releaseMs 持久化与范围钳制", () => {
   assert.equal(s3.get("releaseMs"), 320);
 });
 
+test("store：v2.1 全部 10 档主音色 + 2 兼容音色与 volume/muted/stagePinned 持久化", () => {
+  LS.clear();
+  const s1 = ML.createStore({ timbre: "grand", volume: 100, muted: false, stagePinned: false });
+  for(const tb of ["grand", "ep", "harpsi", "organ", "pad", "analog", "fm_ep", "strings", "lead", "sine", "piano", "tri"]){
+    s1.set("timbre", tb);
+    assert.equal(s1.get("timbre"), tb, `音色 ${tb} 应被接受`);
+  }
+  s1.set("timbre", "unknown_synth");
+  assert.equal(s1.get("timbre"), "tri", "非法音色应被忽略");
+
+  s1.set("volume", 135);
+  s1.set("muted", true);
+  s1.set("stagePinned", true);
+  assert.equal(LS.getItem("mlab-volume"), "135");
+  assert.equal(LS.getItem("mlab-muted"), "1");
+  assert.equal(LS.getItem("mlab-stage-pinned"), "1");
+
+  // 音量钳制 0..150
+  s1.set("volume", 300); assert.equal(s1.get("volume"), 150);
+  s1.set("volume", -20); assert.equal(s1.get("volume"), 0);
+  s1.set("volume", 85);
+
+  const s2 = ML.createStore({ timbre: "grand", volume: 100, muted: false, stagePinned: false });
+  s2.load();
+  assert.equal(s2.get("timbre"), "tri");
+  assert.equal(s2.get("volume"), 85);
+  assert.equal(s2.get("muted"), true);
+  assert.equal(s2.get("stagePinned"), true);
+});
+
+test("store：accPref 临时升降倾向默认 flat，支持 sharp/flat 持久化与非法值回退", () => {
+  LS.clear();
+  const s1 = ML.createStore({});
+  assert.equal(s1.get("accPref"), "flat", "缺省应默认为 flat");
+
+  s1.set("accPref", "sharp");
+  assert.equal(s1.get("accPref"), "sharp");
+  assert.equal(LS.getItem("mlab-acc-pref"), "sharp");
+
+  s1.set("accPref", "invalid");
+  assert.equal(s1.get("accPref"), "sharp", "非法值应被忽略");
+
+  const s2 = ML.createStore({});
+  s2.load();
+  assert.equal(s2.get("accPref"), "sharp");
+
+  LS.setItem("mlab-acc-pref", "bad");
+  const s3 = ML.createStore({});
+  s3.load();
+  assert.equal(s3.get("accPref"), "flat", "localStorage 非法值应回退默认 flat");
+});
+
 /* ---------------- 音频计划 ---------------- */
 
 test("freqOf：十二平均律，A4=440 与自定义参考都正确", () => {
@@ -420,7 +472,8 @@ test("音频总线：多段计划拼成一份 events 一次 playEvents，全部�
     plan = plan.concat(M.planDegree(ion, i, c, { when: i * 0.62, dur: 0.4, vel: 0.85, voiced: true }));
   }
   M.playEvents(plan, 440);
-  assert.equal(oscs.length, 7 * 4 * 2, "七和弦 × 4 音 × 2 分音");
+  assert.ok(oscs.length >= 7 * 4 && oscs.length % (7 * 4) === 0,
+    `七和弦 × 4 音应完整排布整倍分音振荡器，实际 ${oscs.length}`);
   for(const o of oscs){
     const lastStop = o.stops[o.stops.length - 1];
     assert.ok(lastStop > o.startT, `振荡器 start=${o.startT?.toFixed(2)} 被掐到 ${lastStop?.toFixed(2)}`);

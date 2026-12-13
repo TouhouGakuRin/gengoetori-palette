@@ -105,21 +105,20 @@ function keyColorOf(mode){
 }
 
 /* 调式 + 主音 → 调号升降数。
-   七声走「临时记号最少」的老办法（那本来就是标准答案）；
-   非七声以主音为准：大调色彩取主音的大调，小调色彩取关系小调（主音小调）。
-   半音阶十二个音哪个调号都装不下，固定不挂调号。 */
+   半音阶十二个音哪个调号都装不下，固定不挂调号；
+   其余一切调式（含全部教会调式、衍生调式、和声/旋律大小调、现代/对称/民族/五声）
+   一律以同一主音的本位自然大调或本位自然小调定调号。 */
 function keyFifthsFor(mode, tonic){
-  if(mode.pcs.length === 7) return bestKeySig(spell(mode, tonic)).f;
   if(mode.pcs.length >= 11) return 0;
   const f = fifthsOfTonic(tonic);
-  return keyColorOf(mode) === "minor" ? Math.max(-7, Math.min(7, f - 3)) : f;
+  return isMinorRef(mode) ? Math.max(-7, Math.min(7, f - 3)) : f;
 }
 
-// 给界面用的一句话：调号 + （非七声）按什么调
+// 给界面用的一句话：调号 + 本位自然大小调参照
 function keySigLabel(mode, f){
   const name = keySigName(f);
-  if(mode.pcs.length === 7 || mode.pcs.length >= 11) return name;
-  return `${name} · 按${keyColorOf(mode) === "minor" ? "小调" : "大调"}`;
+  if(mode.pcs.length >= 11) return name;
+  return `${name} · 按${isMinorRef(mode) ? "自然小调" : "自然大调"}`;
 }
 
 /* ---------- 特征音：这条音阶比「本位」多出来的那个音 ---------- */

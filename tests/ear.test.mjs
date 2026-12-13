@@ -29,7 +29,9 @@ function load() {
     code +
       "\nreturn {MODES,TONICS,charNotes,isMinorRef,REF_MAJOR,REF_MINOR,justFreq,justCents,JUST_RATIO," +
       "freqOf,planScale,planChord,createStore,PERSIST_TYPE,TIMBRES,setTimbre,getTimbre,timbreOf," +
+      "setMasterVolume,getMasterVolume,setMuted,isMuted," +
       "setEnvAttack,getEnvAttack,setEnvRelease,getEnvRelease," +
+      "buildSoftLimiterCurve," +
       "setReverbMix,getReverbMix,audio,toneAt,playEvents,stopVoices,droneOn,droneOff,droneIsOn};"
   );
   return factory(stateStub);
@@ -232,8 +234,9 @@ test("WebAudio：完整 ADSR 延音段（启用 release）、Compressor 限幅�
     const engine = load();
     engine.setTimbre("organ");
     const ctx = engine.audio();
-    assert.equal(created.comps.length, 1, "AUDIO_MASTER 应经过 DynamicsCompressorNode 限幅");
+    assert.equal(created.comps.length, 2, "AUDIO_MASTER 应经过两级 DynamicsCompressorNode（Glue + Brickwall）限幅");
     assert.equal(created.gains[0].connected[0], created.comps[0]);
+    assert.equal(created.comps[0].connected[0], created.comps[1]);
 
     // 长音（2.5s）：验证建节点严格归零 0、延音到 gateEnd，且 Release 自然延伸在 gateEnd 之后并归零后才停振
     const vOrgan = engine.toneAt(60, 0.5, 2.5, 0.9, 440);
@@ -392,19 +395,37 @@ test("播放计划的默认时值够短（音阶 0.34 秒、末音 0.62 秒、�
   for (const e of ch) assert.ok(e.dur <= 1.0, "和弦时值 " + e.dur);
 });
 
-test("音色表扩展：保留 5 种旧 ID 兼容，新增 grand / harpsi / pad 并支持速度亮度映射", () => {
+test("音色表扩展：10 档主音色含 analog/fm_ep/strings/lead + 旧 ID 兼容 + 全局音量静音与速度亮度映射", () => {
   const { MockAudioContext, created } = createMockAudioEnv();
   const prevWin = globalThis.window;
   globalThis.window = { AudioContext: MockAudioContext };
   try {
     const engine = load();
-    for (const id of ["tri", "piano", "ep", "organ", "sine", "grand", "harpsi", "pad"]) {
+    assert.equal(engine.getTimbre(), "grand", "v2.1 默认音色应为音乐会三角钢琴 grand");
+    const allIds = ["grand", "ep", "harpsi", "organ", "pad", "analog", "fm_ep", "strings", "lead", "sine", "piano", "tri"];
+    for (const id of allIds) {
       assert.ok(engine.TIMBRES[id], `应包含音色 ${id}`);
       engine.setTimbre(id);
       assert.equal(engine.getTimbre(), id);
     }
     engine.setTimbre("unknown_timbre");
-    assert.equal(engine.getTimbre(), "tri", "非法音色 ID 应回退到 tri");
+    assert.equal(engine.getTimbre(), "grand", "非法音色 ID 应回退到默认 grand");
+
+    // 全局主音量（0..150）与静音控制
+    engine.audio();
+    assert.equal(engine.getMasterVolume(), 100);
+    assert.equal(engine.isMuted(), false);
+    assert.ok(created.gains[0].gain.value >= 2.0, "默认主增益应显著提升标称响度");
+    assert.equal(engine.setMasterVolume(150), 150);
+    assert.equal(engine.setMasterVolume(999), 150, "音量上限应钳制为 150");
+    assert.equal(engine.setMasterVolume(-20), 0, "音量下限应钳制为 0");
+    assert.equal(created.gains[0].gain.value, 0);
+    assert.equal(engine.setMasterVolume(100), 100);
+    assert.equal(engine.setMuted(true), true);
+    assert.equal(engine.isMuted(), true);
+    assert.equal(created.gains[0].gain.value, 0, "静音时主增益必须为 0");
+    assert.equal(engine.setMuted(false), false);
+    assert.ok(created.gains[0].gain.value >= 2.0, "取消静音应恢复音量");
 
     // 无 ConvolverNode 环境下混响设置仍安全裁剪到 [0, 0.6] 且零报错
     assert.equal(engine.setReverbMix(-0.5), 0);
@@ -444,8 +465,8 @@ test("手动可调 Attack / Release：范围钳制、全 8 音色延伸 Release 
     assert.equal(engine.setEnvRelease(NaN), 2000, "非法 Release 应保持原值");
     assert.equal(engine.setEnvRelease(320), 320);
 
-    // 全部 8 种音色：toneAt 严格从 0 起步，Release 延伸在 gateEnd 之后，并归零后 >= 25ms 才 stop
-    for (const id of ["grand", "piano", "ep", "harpsi", "tri", "organ", "pad", "sine"]) {
+    // 全部 12 种音色（10 档主音色 + 2 档兼容 ID）：toneAt 严格从 0 起步，Release 延伸在 gateEnd 之后，并归零后 >= 25ms 才 stop
+    for (const id of ["grand", "ep", "harpsi", "organ", "pad", "analog", "fm_ep", "strings", "lead", "sine", "piano", "tri"]) {
       engine.setTimbre(id);
       const v = engine.toneAt(60, 0, 0.34, 0.9, 440);
       assert.ok(v, `${id} 应正常创建声部`);
@@ -468,6 +489,126 @@ test("手动可调 Attack / Release：范围钳制、全 8 音色延伸 Release 
     const firstLin = vLong.g.gain.ops.find(op => op[0] === "lin");
     assert.ok(Math.abs((firstLin[2] - vLong.start) - 0.080) < 1e-6, "设置 Attack 80ms 应精确延长起音时间");
     assert.ok((vLong.relEnd - vLong.gateEnd) > 0.9, "设置 Release 1000ms 应显著延长尾音释音");
+  } finally {
+    globalThis.window = prevWin;
+  }
+});
+
+test("母带级软限幅曲线 buildSoftLimiterCurve：零直流、奇对称、线性区零染色、单调与 C2 连续天花板", () => {
+  const n = 8193;
+  const headScale = 4.0;
+  const knee = 0.72;
+  const ceiling = 0.94;
+  const curve = ML.buildSoftLimiterCurve(n, headScale, knee, ceiling);
+  assert.equal(curve.length, n);
+  assert.ok(curve instanceof Float32Array);
+
+  // 偶数点数自动归一化为奇数保证精确中心点
+  assert.equal(ML.buildSoftLimiterCurve(8192).length, 8193);
+
+  // 中心精确 0（零直流偏置）
+  const mid = (n - 1) / 2;
+  assert.equal(curve[mid], 0, "中心点必须精确为 0，零直流偏置");
+
+  // 严格奇对称、单调不减、|x|<=0.72 精确线性
+  for (let i = 0; i < n; i++) {
+    assert.ok(Math.abs(curve[i] + curve[n - 1 - i]) < 1e-6, `索引 ${i} 应严格奇对称`);
+    if (i > 0) assert.ok(curve[i] >= curve[i - 1], `索引 ${i} 必须单调不减`);
+    const s = (2 * i) / (n - 1) - 1;
+    const x = s * headScale;
+    if (Math.abs(x) <= knee) {
+      assert.ok(Math.abs(curve[i] - x) < 1e-6, `线性区 x=${x} 误差必须 < 1e-6`);
+    }
+  }
+
+  // Knee 处一阶导（=1）与二阶导（=0）C2 连续无突变
+  const dx = (2 * headScale) / (n - 1);
+  const kneeIdx = Math.round(((knee / headScale) + 1) * (n - 1) / 2);
+  const d1Left = (curve[kneeIdx] - curve[kneeIdx - 1]) / dx;
+  const d1Right = (curve[kneeIdx + 1] - curve[kneeIdx]) / dx;
+  assert.ok(Math.abs(d1Left - 1) < 1e-3 && Math.abs(d1Right - 1) < 1e-3,
+    `Knee 处左右一阶导应连续接近 1（实测 ${d1Left}, ${d1Right}）`);
+  const d2AtKnee = (d1Right - d1Left) / dx;
+  assert.ok(Math.abs(d2AtKnee) < 0.1, `Knee 处二阶导应平滑趋近 0 无尖角（实测 ${d2AtKnee}）`);
+
+  // |x| = 4.0 渐近天花板严格 <= 0.941 < 1.0
+  assert.ok(curve[n - 1] > 0.939 && curve[n - 1] <= 0.941 && curve[n - 1] < 1.0,
+    `满量程 +12dBFS 输入输出必须严格收敛于天花板 <= 0.941（实测 ${curve[n - 1]}）`);
+  assert.ok(curve[0] < -0.939 && curve[0] >= -0.941 && curve[0] > -1.0);
+});
+
+test("主总线三级平滑母带链拓扑：Glue -> Brickwall -> PreGain(0.25) -> WaveShaper(4x) -> destination 及 closed 重置", () => {
+  const { MockAudioContext, created } = createMockAudioEnv();
+  created.shapers = [];
+  created.convolvers = [];
+  class MasteringMockAudioContext extends MockAudioContext {
+    createBuffer(channels, length, sampleRate) {
+      const ch = Array.from({ length: channels }, () => new Float32Array(length));
+      return { numberOfChannels: channels, length, sampleRate, getChannelData: i => ch[i] };
+    }
+    createConvolver() {
+      const n = { kind: "convolver", buffer: null, connected: [], connect(dst) { this.connected.push(dst); } };
+      created.convolvers.push(n);
+      return n;
+    }
+    createWaveShaper() {
+      const n = { kind: "shaper", curve: null, oversample: "none", connected: [], connect(dst) { this.connected.push(dst); } };
+      created.shapers.push(n);
+      return n;
+    }
+  }
+
+  const prevWin = globalThis.window;
+  globalThis.window = { AudioContext: MasteringMockAudioContext };
+  try {
+    const engine = load();
+    const ctx1 = engine.audio();
+
+    // 2 级 DynamicsCompressorNode 参数与串接校验
+    assert.equal(created.comps.length, 2, "应创建 2 级 DynamicsCompressorNode");
+    const glue = created.comps[0];
+    const brick = created.comps[1];
+    assert.equal(glue.threshold.value, -14);
+    assert.equal(glue.knee.value, 24);
+    assert.equal(glue.ratio.value, 3.5);
+    assert.equal(glue.attack.value, 0.012);
+    assert.equal(glue.release.value, 0.24);
+
+    assert.equal(brick.threshold.value, -2.5);
+    assert.equal(brick.knee.value, 10);
+    assert.equal(brick.ratio.value, 20);
+    assert.equal(brick.attack.value, 0.003);
+    assert.equal(brick.release.value, 0.18);
+
+    // Stage 3：PreGain(0.25) -> WaveShaper(8193, 4x) -> destination
+    assert.equal(created.shapers.length, 1, "应创建 1 级 4x 过采样软限幅 WaveShaperNode");
+    const shaper = created.shapers[0];
+    assert.equal(shaper.oversample, "4x");
+    assert.equal(shaper.curve.length, 8193);
+    const preGain = created.gains.find(g => g.connected.includes(shaper));
+    assert.ok(preGain, "应存在前级衰减增益节点连至 WaveShaper");
+    assert.equal(preGain.gain.value, 0.25, "前级增益必须为 1/4.0 = 0.25");
+
+    // 完整拓扑连通性：AUDIO_MASTER -> dry/wet -> Glue -> Brickwall -> PreGain -> WaveShaper -> destination
+    const master = created.gains[0];
+    const dry = created.gains[1];
+    const wet = created.gains[2];
+    assert.ok(master.connected.includes(dry));
+    assert.ok(master.connected.includes(created.convolvers[0]));
+    assert.ok(dry.connected.includes(glue));
+    assert.ok(wet.connected.includes(glue));
+    assert.ok(glue.connected.includes(brick));
+    assert.ok(brick.connected.includes(preGain));
+    assert.ok(preGain.connected.includes(shaper));
+    assert.ok(shaper.connected.includes(ctx1.destination));
+
+    // closed 状态后再次调用 audio() 干净重置并重建整条三级母带链
+    ctx1.state = "closed";
+    const ctx2 = engine.audio();
+    assert.notEqual(ctx2, ctx1);
+    assert.equal(created.comps.length, 4, "closed 重建后应生成新的两级压缩器");
+    assert.equal(created.shapers.length, 2, "closed 重建后应生成新的 WaveShaper");
+    assert.ok(created.shapers[1].connected.includes(ctx2.destination));
   } finally {
     globalThis.window = prevWin;
   }

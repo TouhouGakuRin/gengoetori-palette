@@ -75,7 +75,22 @@ function __getEl(id){
   return __els.get(id);
 }
 const $ = (sel) => __getEl(String(sel || "").replace(/^#/, ""));
-const document = { getElementById: (id) => __getEl(id), querySelectorAll: () => [] };
+const __bodyCls = new Set();
+const document = {
+  body: {
+    classList: {
+      add(c){ __bodyCls.add(c); },
+      remove(c){ __bodyCls.delete(c); },
+      toggle(c, f){
+        if(f === undefined){ if(__bodyCls.has(c)) __bodyCls.delete(c); else __bodyCls.add(c); }
+        else if(f) __bodyCls.add(c); else __bodyCls.delete(c);
+      },
+      contains(c){ return __bodyCls.has(c); },
+    },
+  },
+  getElementById: (id) => __getEl(id),
+  querySelectorAll: () => [],
+};
 const uiRegister = () => {};
 let staffView = "scale";
 const byId = (id) => MODES.find(m => m.id === id);
@@ -98,7 +113,7 @@ function load(tonicIdx, stateStub, extraCode){
   const code = SHIM.replaceAll("__TONIC__", String(tonicIdx))
     + (extraCode || "")
     + FILES.map(f => readFileSync(join(jsDir, f), "utf8")).join("\n")
-    + "\nreturn {deck, deckMidis, deckTimeline, slotDur, slotMode, slotVoicing, deckStaffGroups, deckSatbAudit, buildDeckSatbLinks, renderSatbFixes, applySatbFix, toggleSlotLock, loadDeck, saveDeck, renderDeck, deckAddEx, deckAddDeg, deckCaptureMidis, deckExpand, playDeck, pauseDeck, resumeDeck, stopDeck, toggleDeckMetronome, setDeckBpmLive, buildMusicXmlDeck, __getEl, TONICS, LETTERS};";
+    + "\nreturn {deck, deckMidis, deckTimeline, slotDur, slotMode, slotVoicing, deckStaffGroups, deckSatbAudit, buildDeckSatbLinks, renderSatbFixes, applySatbFix, toggleSlotLock, loadDeck, saveDeck, renderDeck, deckAddEx, deckAddDeg, deckCaptureMidis, deckExpand, playDeck, pauseDeck, resumeDeck, stopDeck, toggleDeckMetronome, setDeckBpmLive, buildMusicXmlDeck, __getEl, document, TONICS, LETTERS};";
   const factory = new Function("state", code);
   return factory(stateStub || { voicing: "7", oct: 0, a4: 440, inv: 0, spread: "close", A: "ion", tone: tonicIdx });
 }
@@ -422,9 +437,11 @@ test("进行台：deckExpand 切换折叠态 Dock、#deckEdit 展开与 #dockMin
   const ML = load(CI);
   assert.equal(ML.deckExpand(true), true);
   assert.equal(ML.__getEl("deckDock").classList.contains("is-expanded"), true);
+  assert.equal(ML.document.body.classList.contains("deck-expanded"), true, "展开进行台应同步 body.deck-expanded");
   assert.equal(ML.__getEl("btnDockExpand").getAttribute("aria-expanded"), "true");
   assert.equal(ML.deckExpand(false), false);
   assert.equal(ML.__getEl("deckDock").classList.contains("is-expanded"), false);
+  assert.equal(ML.document.body.classList.contains("deck-expanded"), false, "收起进行台应移除 body.deck-expanded");
 
   ML.deck.slots = [slot(0, { beats: 2 }), exSlot(10, [10, 2, 5, 8], ["Bb", "D", "F", "Ab"], "bVII", "Bb7", "tritoneSub"),
     null, null, null, null, null, null];
@@ -539,4 +556,31 @@ test("进行台：Lookahead 播放/暂停/续播、实时调速与节拍器 LED 
   ML.stopDeck();
   assert.equal(ML.deck.playing, false);
   assert.equal(ML.deck.player, null);
+});
+
+
+test("进行台：#btnDockStagePin 联动 setStagePinned 并同步激活态", () => {
+  let pinnedState = false;
+  const pinShim = `
+    function setStagePinned(v){
+      state.stagePinned = !!v;
+      document.body.classList.toggle("stage-pinned", state.stagePinned);
+      return state.stagePinned;
+    }
+  `;
+  const st = { voicing: "7", oct: 0, a4: 440, inv: 0, spread: "close", A: "ion", tone: CI, stagePinned: false };
+  const ML = load(CI, st, pinShim);
+  const btn = ML.__getEl("btnDockStagePin");
+  assert.equal(typeof btn.onclick, "function", "#btnDockStagePin 应绑定点击事件");
+  btn.onclick();
+  assert.equal(st.stagePinned, true);
+  ML.renderDeck();
+  assert.equal(btn.classList.contains("on"), true);
+  assert.equal(btn.getAttribute("aria-pressed"), "true");
+  btn.onclick();
+  assert.equal(st.stagePinned, false);
+  ML.renderDeck();
+  assert.equal(btn.classList.contains("on"), false);
+  assert.equal(btn.getAttribute("aria-pressed"), "false");
+  void pinnedState;
 });

@@ -58,13 +58,23 @@ function renderInstrumentBox(m, t, sp, $){
   const mount = $("#instMount");
   const stripBox = $("#strip");
 
-  // 收集当前选中和弦的绝对音高类，供乐器视图标注和弦音
+  // 收集当前选中和弦的绝对音高类及组成音角色表（根/3音/5音/7音）
+  const ROLE_LABELS = ["根", "3音", "5音", "7音"];
   let chordPcs = [];
+  const chordMap = {};
   if(state.chordEx && Array.isArray(state.chordEx.tones)){
-    chordPcs = state.chordEx.tones;
+    chordPcs = state.chordEx.tones.map(p => ((p % 12) + 12) % 12);
+    chordPcs.forEach((abs, idx) => {
+      if(chordMap[abs] === undefined) chordMap[abs] = ROLE_LABELS[idx] || (idx + 1) + "音";
+    });
   } else {
     const c = chordOf(m, clampDeg(state.chord || 0, m));
-    if(c && Array.isArray(c.tones)) chordPcs = c.tones.map(p => (t.pc + p) % 12);
+    if(c && Array.isArray(c.tones)){
+      chordPcs = c.tones.map(p => ((t.pc + p) % 12 + 12) % 12);
+      chordPcs.forEach((abs, idx) => {
+        if(chordMap[abs] === undefined) chordMap[abs] = ROLE_LABELS[idx] || (idx + 1) + "音";
+      });
+    }
   }
 
   if(mount && typeof renderInstrumentStrip === "function" && instView !== "strip"){
@@ -79,6 +89,7 @@ function renderInstrumentBox(m, t, sp, $){
       modeObj: m,
       tonic: t,
       chordPcs,
+      chordMap,
       oct: state.oct || 0,
       a4: state.a4 || 440,
       tuning: state.tuning || "et",
@@ -194,25 +205,37 @@ function renderDetail(env){
     bp.innerHTML = `${playIco} 播放${num}和弦`;
   }
 
-  const badges = [];
+  // 乐谱扉页式克制副题（去 AI 味：告别 11 枚彩虹胶囊，改为自然分栏排印 + 唯一特征音轻提示签）
   const hept = m.pcs.length === 7;
-  badges.push(`<span class="badge acc">${escapeHtml(m.origin.cn)}${m.rot ? " · 第 " + m.rot + " 旋法" : ""}</span>`);
-  const cls = {M:"majc", D:"domc", m:"minc", A:"domc", X:"", x:""}[m.colorKey] || "";
-  badges.push(`<span class="badge ${cls}">${escapeHtml(m.colorCn)}</span>`);
-  if(!hept) badges.push(`<span class="badge">${m.pcs.length} 声音阶</span>`);
-  if(m.style) badges.push(`<span class="badge style">${escapeHtml(m.style)}</span>`);
-  if(m.mood) badges.push(`<span class="badge mood">${escapeHtml(m.mood)}</span>`);
-  (m.tags || []).forEach(tg => badges.push(`<span class="badge warm">${escapeHtml(tg)}</span>`));
-  badges.push(`<span class="badge mono">${sp.map(s => hept ? accStr(s.acc) + (s.i + 1) : s.name.replace(/[^A-G#b]/g, "") ).join(" ")}</span>`);
-  if(m.rankN) badges.push(`<span class="badge">亮度序 #${m.rankN} / ${MODES.length}</span>`);
-  const hasNames = !!(m.degNames && m.degNames.length);
-  if(hept && !hasNames && br.marks.length) badges.push(`<span class="badge">相对大调 ${br.marks.map(x => x[0] + "<sup>" + x.slice(1) + "</sup>").join(" ")}</span>`);
-  else if(hept && !hasNames) badges.push(`<span class="badge">与大调同构</span>`);
-  else if(hasNames && m.pcs.length > 5) badges.push(`<span class="badge">${m.pcs.length} 声（含 ${m.pcs.length - 5} 个偏音）</span>`);
-  badges.push(`<span class="badge">三全音 ${tritones(m.pcs)}</span>`);
-  badges.push(`<span class="badge">主和弦 ${chordOf(m, 0).sym || "大三"}</span>`);
+  const originTxt = m.origin.cn + (m.rot ? " · 第 " + m.rot + " 旋法" : "");
+  const moodParts = [m.colorCn, m.style, m.mood].filter(Boolean);
+  const formula = sp.map(s => hept ? accStr(s.acc) + (s.i + 1) : s.name.replace(/[^A-G#b]/g, "")).join(" ");
+  const structParts = [
+    `<span class="meta-mono">${escapeHtml(formula)}</span>`,
+    m.rankN ? `亮度 #${m.rankN}/${MODES.length}` : "",
+    `三全音 ${tritones(m.pcs)}`,
+    `主和弦 ${escapeHtml(chordOf(m, 0).sym || "大三")}`,
+  ].filter(Boolean);
+
+  let charPill = "";
+  if(typeof charNotes === "function"){
+    const ch = charNotes(m);
+    if(ch && Array.isArray(ch.idx) && ch.idx.length){
+      const cNames = ch.idx.map(idx => sp[idx] ? `${sp[idx].roman} (${sp[idx].name})` : "").filter(Boolean);
+      if(cNames.length){
+        charPill = `<span class="meta-char"><i class="meta-dot"></i>特征音 ${escapeHtml(cNames.join(" · "))}</span>`;
+      }
+    }
+  }
   const mb = $("#mBadges");
-  if(mb) mb.innerHTML = badges.join("");
+  if(mb){
+    mb.innerHTML = `<span class="meta-grp">${escapeHtml(originTxt)}</span>`
+      + `<span class="meta-sep" aria-hidden="true">|</span>`
+      + `<span class="meta-grp">${escapeHtml(moodParts.join(" · "))}</span>`
+      + `<span class="meta-sep" aria-hidden="true">|</span>`
+      + `<span class="meta-grp">${structParts.join(" · ")}</span>`
+      + charPill;
+  }
 
   const noteEl = $("#mNote");
   if(noteEl){

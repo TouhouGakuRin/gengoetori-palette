@@ -9,8 +9,9 @@ const store = createStore({
   b4: 0, b7: 0, pentaChord: "tertian",
   tone: 0, A: "ion", B: "dor", theme: "dark", chord: 0,
   voicing: "7", oct: 0, a4: 440, inv: 0, spread: "close",
-  tuning: "et", drone: false, timbre: "tri", accent: "cobalt",
-  instView: "piano", reverb: 0.2, attackMs: 15, releaseMs: 320, libCollapsed: false,
+  tuning: "et", drone: false, timbre: "grand", accent: "cobalt",
+  instView: "piano", reverb: 0.2, attackMs: 15, releaseMs: 320,
+  volume: 100, muted: false, stagePinned: false, libCollapsed: false,
   stageSpan: 61, stageGuide: true, stageKeys: true, quizFixedTonic: false,
 });
 const state = store.all();
@@ -71,10 +72,17 @@ function syncAudioState(){
   if(typeof setTuning !== "function") return;
   const t = tonicObj();
   setTuning(state.tuning || "et", t.pc);
-  if(typeof setTimbre === "function") setTimbre(state.timbre || "tri");
+  const curTimbre = state.timbre || "grand";
+  if(typeof setTimbre === "function") setTimbre(curTimbre);
+  if(typeof setMasterVolume === "function") setMasterVolume(state.volume != null ? state.volume : 100);
+  if(typeof setMuted === "function") setMuted(!!state.muted);
   if(typeof setReverbMix === "function") setReverbMix(state.reverb != null ? state.reverb : 0.2);
   if(typeof setEnvAttack === "function") setEnvAttack(state.attackMs != null ? state.attackMs : 15);
   if(typeof setEnvRelease === "function") setEnvRelease(state.releaseMs != null ? state.releaseMs : 320);
+  if(typeof AC !== "undefined" && AC && typeof SoundBankEngine !== "undefined"
+    && SoundBankEngine && typeof SoundBankEngine.ensureLoaded === "function"){
+    try{ SoundBankEngine.ensureLoaded(AC, curTimbre); }catch(_){}
+  }
   if(typeof droneIsOn === "function"){
     const unbindDroneWake = () => {
       if(droneWakeFn && typeof document !== "undefined"){

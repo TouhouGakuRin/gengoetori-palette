@@ -29,7 +29,7 @@ function load() {
   const factory = new Function(
     "state",
     code +
-      "\nreturn {MODES,TONICS,spell,chordOf,chordVoicing,chordDegrees,chordSize,drawStaff,drawRows,drawGrand,drawStack,planMeter,meterOf,staffShift,octaveFor,pickSpelling,bestKeySig,keyNotesOfFifths,keyFifthsFor,IONIAN,G,MET};"
+      "\nreturn {MODES,TONICS,spell,chordOf,chordVoicing,chordDegrees,chordSize,drawStaff,drawRows,drawGrand,drawStack,planMeter,meterOf,staffShift,octaveFor,pickSpelling,bestKeySig,keyNotesOfFifths,keyFifthsFor,IONIAN,G,MET,estSvgTextW,splitNoteSubLines,parseStageChordLabel};"
   );
   return factory(stateStub);
 }
@@ -343,7 +343,7 @@ test("五线谱：非对称槽宽彻底消除全库临时记号左溢碰撞（60
         });
         gs.push({ notes });
       }
-      const kn = m.pcs.length === 7 ? sp.map(s => ({ li: s.li, nacc: s.nacc })) : ML.keyNotesOfFifths(ML.keyFifthsFor(m, t));
+      const kn = ML.keyNotesOfFifths(ML.keyFifthsFor(m, t));
       const r = ML.drawStaff(gs, { slotW: 64, scale: 1, keyNotes: kn, mark: true });
       const ksigXs = [...r.markup.matchAll(/class="ksig" x="(-?[\d.]+)"/g)].map(x => +x[1] + 10);
       const barrier = ksigXs.length ? Math.max(...ksigXs) : 42;
@@ -734,4 +734,201 @@ test("21-ui-staff：renderOutsideStaff 优先采用 ex.names（增六和弦 F♯
     const meta = ui.outsideChordMeta(ex, "C E G", ML.MODES[0]);
     assert.equal(meta.kindCn, want, `${ex.kind} 标题映射错误`);
   }
+});
+
+test("大谱表 drawGrand（alignColumns: true）：无拍号高低音列对齐、临时升降号同步与全空占位无 NaN", () => {
+  // 1. 高音含密集临时升降号、低音无升降号（及反向），验证高低音同列符头与标签 cx 精确对齐
+  const tre = [
+    { label: "I", notes: [{ step: 30, li: 2, nacc: 1 }, { step: 31, li: 3, nacc: 1 }, { step: 33, li: 5, nacc: 1 }] },
+    { label: "II", notes: [{ step: 32, li: 4, nacc: 0 }] },
+    { label: "III", notes: [] },
+  ];
+  const bas = [
+    { sub: "Cmaj7", notes: [{ step: 21, li: 0, nacc: 0 }] },
+    { sub: "D7", notes: [{ step: 20, li: 6, nacc: -1 }, { step: 22, li: 1, nacc: -1 }] },
+    { sub: "Rest", notes: [] },
+  ];
+  const r = ML.drawGrand(tre, bas, { alignColumns: true, fixedF: 0, slotW: 46, scale: 1, mark: true });
+  assert.ok(!r.markup.includes("NaN") && !r.markup.includes("Infinity"));
+
+  // 提取高音 label x 与低音 sub x，验证全部 3 列（含空列）垂直精确对齐
+  const labXs = [...r.markup.matchAll(/<text class="lab" x="(-?[\d.]+)"/g)].map(m => +m[1]);
+  const subXs = [...r.markup.matchAll(/<text class="cnm" x="(-?[\d.]+)"/g)].map(m => +m[1]);
+  assert.equal(labXs.length, 3);
+  assert.equal(subXs.length, 3);
+  for (let i = 0; i < 3; i++) {
+    assert.ok(Math.abs(labXs[i] - subXs[i]) < 1e-6, `第 ${i} 列高音标签 x=${labXs[i]} 与低音和弦名 x=${subXs[i]} 必须一致`);
+  }
+
+  // 验证第 0 列（高音含 3 个升号、低音单音）与第 1 列（低音含 2 个降号、高音单音）符头中心一致
+  const chs = [...r.markup.matchAll(/<g class="ch" data-gi="(\d+)">([\s\S]*?)<\/g>/g)];
+  const firstHeadX = body => +body.match(/class="nh" x="(-?[\d.]+)"/)[1];
+  // chs[0..2] 为高音 0..2，chs[3..5] 为低音 0..2
+  assert.ok(Math.abs(firstHeadX(chs[0][2]) - firstHeadX(chs[3][2])) < 1e-6, "第 0 列高低音符头应垂直对齐");
+  assert.ok(Math.abs(firstHeadX(chs[1][2]) - firstHeadX(chs[4][2])) < 1e-6, "第 1 列高低音符头应垂直对齐");
+
+  // 2. 全空占位组 [{notes:[]},{notes:[]}] 正常绘制无 NaN、含自定义标签
+  const rEmpty = ML.drawGrand(
+    [{ notes: [], label: "空1" }, { notes: [], label: "空2" }],
+    [{ notes: [], sub: "低1" }, { notes: [], sub: "低2" }],
+    { alignColumns: true, slotW: 48, scale: 1 }
+  );
+  assert.ok(rEmpty.W > 0 && rEmpty.H > 0);
+  assert.ok(!rEmpty.markup.includes("NaN") && !rEmpty.markup.includes("Infinity"));
+  assert.ok(rEmpty.markup.includes(">空1</text>") && rEmpty.markup.includes(">低2</text>"));
+  const eLab = [...rEmpty.markup.matchAll(/<text class="lab" x="(-?[\d.]+)"/g)].map(m => +m[1]);
+  const eSub = [...rEmpty.markup.matchAll(/<text class="cnm" x="(-?[\d.]+)"/g)].map(m => +m[1]);
+  assert.deepEqual(eLab, eSub, "全空占位组上下列 cx 必须一致");
+});
+
+test("五线谱：本位自然大小调调号回归（C 利底亚 0 调号 + 显式 F♯、D 多利亚 1 降号 + 显式 B♮）", () => {
+  const lyd = ML.MODES.find(m => m.id === "lyd");
+  const dor = ML.MODES.find(m => m.id === "dor");
+  const tonicC = ML.TONICS.find(t => t.pc === 0);
+  const tonicD = ML.TONICS.find(t => t.pc === 2);
+
+  // C 利底亚：按本位自然大调 0 升降号，F# 作为显式临时升号标出
+  const fLyd = ML.keyFifthsFor(lyd, tonicC);
+  assert.equal(fLyd, 0, "C 利底亚应按 C 自然大调定 0 调号");
+  const rLyd = ML.drawStaff(scaleGroups(lyd, tonicC), {
+    slotW: 46, scale: 1, keyNotes: ML.keyNotesOfFifths(fLyd), mark: true,
+  });
+  assert.equal(rLyd.f, 0);
+  assert.equal((rLyd.markup.match(/class="ksig"/g) || []).length, 0, "C 利底亚谱头不应画升号调号");
+  assert.equal(rLyd.cost, 1, "C 利底亚相对本位自然大调恰有 1 处临时记号（F♯）");
+  const lydAccs = [...rLyd.markup.matchAll(/class="acc"[^>]*>([^<]+)</g)].map(m => m[1]);
+  assert.deepEqual(lydAccs, [ML.G.sharp], "C 利底亚应在 F 音前显式绘制升号 U+E262");
+
+  // D 多利亚：按 D 本位自然小调 1 降号（Bb），B♮ 作为显式临时还原号标出
+  const fDor = ML.keyFifthsFor(dor, tonicD);
+  assert.equal(fDor, -1, "D 多利亚应按 D 自然小调定 1 个降号");
+  const rDor = ML.drawStaff(scaleGroups(dor, tonicD), {
+    slotW: 46, scale: 1, keyNotes: ML.keyNotesOfFifths(fDor), mark: true,
+  });
+  assert.equal(rDor.f, -1);
+  assert.equal((rDor.markup.match(/class="ksig"/g) || []).length, 1, "D 多利亚谱头应画 1 个降号");
+  assert.equal(rDor.cost, 1, "D 多利亚相对 D 自然小调恰有 1 处临时记号（B♮）");
+  const dorAccs = [...rDor.markup.matchAll(/class="acc"[^>]*>([^<]+)</g)].map(m => m[1]);
+  assert.deepEqual(dorAccs, [ML.G.natural], "D 多利亚应在 B 音前显式绘制还原号 U+E261");
+});
+
+test("五线谱：重升（E7#9 的 F##）与重降（Cdim7 的 Bbb）和弦临时记号完整绘制且零碰撞/零 NaN", () => {
+  // E7#9 = E G# B D F##（在 E 大调 4 升调号下 F## 必须显式画重升号 U+E263）
+  const e7s9 = {
+    label: "E7#9",
+    notes: [
+      { step: 30, li: 2, nacc: 0 }, // E4
+      { step: 32, li: 4, nacc: 1 }, // G#4
+      { step: 34, li: 6, nacc: 0 }, // B4
+      { step: 36, li: 1, nacc: 0 }, // D5 (天然还原号相对 E 大调 D#)
+      { step: 38, li: 3, nacc: 2 }, // F##5 (重升号)
+    ],
+  };
+  // Cdim7 = C Eb Gb Bbb（在 0 调号下含单降与重降号 U+E264）
+  const cdim7 = {
+    label: "Cdim7",
+    notes: [
+      { step: 28, li: 0, nacc: 0 },  // C4
+      { step: 30, li: 2, nacc: -1 }, // Eb4
+      { step: 32, li: 4, nacc: -1 }, // Gb4
+      { step: 34, li: 6, nacc: -2 }, // Bbb4 (重降号)
+    ],
+  };
+
+  const rSharp = ML.drawStaff([e7s9], { keyNotes: ML.keyNotesOfFifths(4), slotW: 80, scale: 1, mark: true });
+  assert.ok(!rSharp.markup.includes("NaN") && !rSharp.markup.includes("undefined"));
+  assert.ok(rSharp.markup.includes(ML.G.doubleSharp), "E7#9 必须绘出重升号 U+E263");
+  assert.ok(rSharp.markup.includes(ML.G.natural), "E7#9 在 E 大调 4 升下 D5 必须补还原号");
+  const ksigRight = Math.max(...[...rSharp.markup.matchAll(/class="ksig" x="(-?[\d.]+)"/g)].map(m => +m[1] + 10));
+  const sharpAccMin = Math.min(...[...rSharp.markup.matchAll(/class="acc" x="(-?[\d.]+)"/g)].map(m => +m[1]));
+  assert.ok(sharpAccMin >= ksigRight, "重升号及叠置临时记号不得左溢撞入调号");
+
+  const rFlat = ML.drawStaff([cdim7], { keyNotes: ML.keyNotesOfFifths(0), slotW: 80, scale: 1, mark: true });
+  assert.ok(!rFlat.markup.includes("NaN") && !rFlat.markup.includes("undefined"));
+  assert.ok(rFlat.markup.includes(ML.G.doubleFlat), "Cdim7 必须绘出重降号 U+E264");
+  const flatAccXs = [...rFlat.markup.matchAll(/class="acc" x="(-?[\d.]+)"/g)].map(m => +m[1]);
+  assert.equal(flatAccXs.length, 3, "Cdim7 应画出 Eb、Gb、Bbb 共 3 处临时记号");
+  assert.ok(Math.min(...flatAccXs) >= 42, "Cdim7 重降号不得左溢撞入谱号");
+});
+
+/* ---------- 演奏台精排防碰撞模式（stageStyle: true）硬断言 ---------- */
+
+test("stageStyle：相邻超长和弦签（E♭m7(no5)/D♭）零挤压碰撞，矩形间距 >= 12 SVG 单位", () => {
+  const tre = [
+    { label: "E♭m7(no5)/D♭", active: false, notes: [{ step: 30, li: 2, nacc: -1 }, { step: 32, li: 4, nacc: -1 }] },
+    { label: "E♭m7(no5)/D♭", active: true,  notes: [{ step: 30, li: 2, nacc: -1 }, { step: 32, li: 4, nacc: -1 }] },
+  ];
+  const bas = [
+    { sub: "D♭3 · E♭3 · G♭3 · B♭3", notes: [{ step: 22, li: 1, nacc: -1 }, { step: 23, li: 2, nacc: -1 }] },
+    { sub: "D♭3 · E♭3 · G♭3 · B♭3 · C4", notes: [{ step: 22, li: 1, nacc: -1 }, { step: 23, li: 2, nacc: -1 }] },
+  ];
+  const r = ML.drawGrand(tre, bas, { fixedF: 0, slotW: 46, scale: 1, alignColumns: true, stageStyle: true });
+  assert.ok(!r.markup.includes("NaN") && !r.markup.includes("undefined"));
+
+  // 解析所有和弦签背景矩形，验证相邻间距 >= 12（设计保证 >= 14）
+  const rects = [...r.markup.matchAll(/<rect class="ptq-tag-bg([^"]*)" x="(-?[\d.]+)" y="(-?[\d.]+)" width="([\d.]+)" height="([\d.]+)"/g)]
+    .map(m => ({ cls: m[1], x: +m[2], y: +m[3], w: +m[4], h: +m[5] }));
+  assert.equal(rects.length, 2, "两列均应绘制和弦签微底标矩形");
+  assert.ok(rects[1].cls.includes("is-active") && !rects[0].cls.includes("is-active"), "仅 active 列挂 is-active");
+  const gap = rects[1].x - (rects[0].x + rects[0].w);
+  assert.ok(gap >= 12, `相邻超长和弦签间距过小：${gap.toFixed(2)} < 12`);
+
+  // 验证和弦签分级 tspan 与 5 音底标自动折两行
+  assert.ok(r.markup.includes('class="ptq-chord-root">E♭</tspan>'));
+  assert.ok(r.markup.includes('class="ptq-chord-qual">m7</tspan>'));
+  assert.ok(r.markup.includes('class="ptq-chord-sup"'));
+  assert.ok(r.markup.includes('>(no5)</tspan>'));
+  assert.ok(r.markup.includes('class="ptq-chord-slash"'));
+  assert.ok(r.markup.includes('>/D♭</tspan>'));
+  assert.deepEqual(ML.splitNoteSubLines("C · E · G · B♭ · D♯"), ["C · E · G", "B♭ · D♯"]);
+  assert.ok(r.markup.includes('class="ptq-sv-notes"') && r.markup.includes('dy="11.5"'), "多音底标应自动折 2 行");
+});
+
+test("stageStyle：低音向下符干（G2 D3 G3 B♭3 / C3 G3 B3）最底端点严格高于下方音名基线 y - 10（零扎穿）", () => {
+  const cases = [
+    {
+      name: "G2 D3 G3 B♭3",
+      notes: [
+        { step: 18, li: 4, nacc: 0 },  // G2
+        { step: 22, li: 1, nacc: 0 },  // D3
+        { step: 25, li: 4, nacc: 0 },  // G3
+        { step: 27, li: 6, nacc: -1 }, // Bb3
+      ],
+      sub: "G2 · D3 · G3 · B♭3",
+    },
+    {
+      name: "C3 G3 B3",
+      notes: [
+        { step: 21, li: 0, nacc: 0 }, // C3
+        { step: 25, li: 4, nacc: 0 }, // G3
+        { step: 27, li: 6, nacc: 0 }, // B3
+      ],
+      sub: "C3 · G3 · B3",
+    },
+  ];
+  for (const c of cases) {
+    const r = ML.drawStaff([{ sub: c.sub, notes: c.notes }], {
+      clef: "bass", fixedF: 0, slotW: 86, scale: 1, stageStyle: true,
+    });
+    assert.ok(!r.markup.includes("NaN"));
+    const stM = r.markup.match(/<line class="st"[^>]*y1="(-?[\d.]+)"[^>]*y2="(-?[\d.]+)"/);
+    const subM = r.markup.match(/<text class="ptq-sv-notes"[^>]*y="(-?[\d.]+)"/);
+    assert.ok(stM && subM, `${c.name} 应同时含向下符干与下方音名文本`);
+    const stemBotY = Math.max(+stM[1], +stM[2]);
+    const subY = +subM[1];
+    assert.ok(stemBotY < subY - 10, `${c.name} 向下符干端点 y2=${stemBotY} 扎入下方音名基线 y=${subY}`);
+  }
+});
+
+test("stageStyle：高音向上符干与上方和弦签保持安全空隙且不影响默认模式", () => {
+  // 低音位高音和弦（符干向上）+ 超长和弦签
+  const r = ML.drawStaff([{ label: "Cmaj7(#11)", active: true, notes: [{ step: 30, li: 2, nacc: 0 }, { step: 32, li: 4, nacc: 0 }] }], {
+    clef: "treble", fixedF: 0, slotW: 86, scale: 1, stageStyle: true,
+  });
+  const rectM = r.markup.match(/<rect class="ptq-tag-bg[^"]*"[^>]*y="(-?[\d.]+)"[^>]*height="([\d.]+)"/);
+  const stM = r.markup.match(/<line class="st"[^>]*y1="(-?[\d.]+)"[^>]*y2="(-?[\d.]+)"/);
+  assert.ok(rectM && stM);
+  const tagBot = +rectM[1] + +rectM[2];
+  const stemTop = Math.min(+stM[1], +stM[2]);
+  assert.ok(stemTop > tagBot + 10, `高音向上符干顶端 ${stemTop} 与和弦签底缘 ${tagBot} 间隙不足`);
 });

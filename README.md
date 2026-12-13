@@ -4,7 +4,7 @@
 
 幻歌鸟调色盘是一个**音阶色彩实验室**。它把 Scale Color（音阶的色彩感）和 Scale Chord（音阶自己长出来的和弦）放进同一张桌子：左边 60 条音阶，中间一条音阶的五线谱与七个和弦，下面五个调式邻居，右边一台能直接排进行的钢琴谱。给视唱练耳和作曲入门的人一个**可以反复听、反复比、看得见颜色**的环境。
 
-作者 **TouhouGakurin** · 社团「幻歌鸟与风声之乐」· MIT License · 当前版本 **v2.0.0**
+作者 **TouhouGakurin** · 社团「幻歌鸟与风声之乐」· MIT License · 当前版本 **v2.1.0**
 
 ![界面总览](docs/shot-main.png)
 
@@ -19,6 +19,17 @@
 | **写下去** | 底部常驻可折叠 8 槽进行台 Dock，支持 0.5–4 拍与休止、7 种拍号与八分自动符杠、Lookahead 节拍器；四部和声支持声部锁定、红弧连线与一键修复 |
 | **实时演奏** | PianoTeq 风格桌面钢琴演奏台（49/61/88 键、滑奏与双排 QWERTY、调式引导灯、实时和弦识别与一键捕获），支持双向 WebMIDI |
 | **带得走** | 谱面导出 MusicXML 4.0 / SVG / PNG（自包含）、整页打印讲义、URL 记住当前状态、导出 `.mid` 拖进 DAW |
+
+## v2.1.0 新功能亮点
+
+- **10 档离线真实采样与经典波表/合成器音色库**：集成 5 档 FluidR3_GM 离线采样（MIT 许可）与 5 档 96 谐波波表合成器音色（Apache-2.0 许可），配合 Juno-60 立体声合唱与可调 Attack/Release 防爆音包络，全面提升真实乐器听感。
+- **+8.5 dB 响度增强与三级平滑宽 Knee 母带级 Limiter**：主输出总线采用宽 Knee 总线压缩（`-14 dB / knee 24 dB`）+ 柔 Knee 砖墙限幅（`-2.5 dB / knee 10 dB / ratio 20`）+ 4× 过采样二阶连续（C2）安全软限幅天花板（`-0.54 dBFS`），顶栏、设置弹窗与钢琴演奏台三处共享 `0–150%` 主音量调节与一键静音，大力度复音和弦下彻底告别削波爆音。
+- **钢琴演奏台下方实时大谱表五线谱**：支持真实 Bravura SMuFL 高/低音大谱表（C4 自动分谱、`scale: 2.0` 放大精排）、**实时和弦**与 **8 组连奏轨迹**双模式、一键切换**跟随调号 / 无调号 (C)**，内置基于真实文字宽度与上下符干端点的全向防挤压防扎穿排印（圆角层级和弦签 + 居中点隔自动折行音名）；底部常驻精简模式自动隐藏保持零遮挡。
+- **全 60 条调式统一本位自然大/小调调号**：中古教会调式、衍生调式、现代与民族调式及 MusicXML 4.0 导出统一按同主音本位自然大调或本位自然小调定调号，调式变化音一律显式标示临时升降/还原记号。
+- **三和弦 / Tension 强锁定防错拼写 + 独立「默认 ♯ / 默认 ♭」开关**：HUD 和弦名、谱底音名与谱面符头共享单一拼写真源，白键根音与全类 Tension（`b9 / #9 / #11 / b13 / b5 / #5 / dim7 / 7alt / add#11`）硬锁功能度数防误写，黑键根音智能综合防重升降评分，单音与等音和弦服从独立「默认 ♯ / 默认 ♭」开关。
+- **音阶页自动挂接外接 MIDI 与强对比高亮联动**：外接 MIDI 设备即插即用响应音阶页与演奏台，弹奏或悬停同步点亮谱面、钢琴条与指板；新增 `154px` 象牙/乌木强提示教学钢琴键盘。
+- **手动底部常驻钢琴演奏台与对称双层单行硬件机架**：支持一键将钢琴演奏台常驻到底部工作区，全页与常驻机架保持单行对齐、数字框无裁切、白键音级清晰可读。
+- **去 AI 味自然工作室视觉体系（零 Emoji）**：打磨左栏单行省略节奏、和弦功能微标与暖纸/墨岩/青石/炭黑质感，全仓严格零 Emoji。
 
 ## v2.0.0 新功能亮点
 
@@ -65,7 +76,7 @@ node packaging-webview2\make-webview2.mjs --dist   :: 只打 WebView2 宿主（�
 
 ## 测试
 
-二十套、280 项测试，全部离线：
+二十套、315 项测试，全部离线：
 
 ```bat
 node tests\core.test.mjs         node tests\key.test.mjs          node tests\staff.test.mjs
@@ -82,6 +93,7 @@ node tests\stage.test.mjs        node tests\bundle.test.mjs
 - **代码与文档**：MIT License，见 [LICENSE](LICENSE)。
 - **图标（另外一套许可）**：夜雀／米斯蒂娅·罗蕾莱与萨克斯，画师 **小旗**，是**基于《東方Project》的二次创作（同人图）**。原作 **東方Project © 上海アリス幻樂団（Team Shanghai Alice）／ZUN**；本软件不是官方作品，与其无隶属或授权关系。图片**不**适用上面的 MIT 许可，条款见 [assets/LICENSE-ICON.md](assets/LICENSE-ICON.md)，并遵循官方[二次创作指南](https://touhou-project.news/guideline/)（[English](https://touhou-project.news/guidelines_en/)）。
 - **谱面字体**：**Bravura**（Steinberg Media Technologies GmbH），SIL Open Font License 1.1，见 [fonts/LICENSE-Bravura.txt](fonts/LICENSE-Bravura.txt)。
+- **音色与波表资源**：5 档 FluidR3_GM 离线采样（Frank Wen / WebAudioFont Data，MIT License）与 5 档经典波表（GoogleChromeLabs/web-audio-samples，Apache License 2.0），完整许可见 [assets/soundfonts/LICENSE-SOUNDS.txt](assets/soundfonts/LICENSE-SOUNDS.txt)（零 GPL）。
 - **谱面规则依据**：《音乐曲谱出版规范》中的连谱号、调号、加线、二度音程等条款。
 
 ---
@@ -206,6 +218,7 @@ node tests\stage.test.mjs        node tests\bundle.test.mjs
 
 ## 版本记录
 
+- **2.1.0**（2026-12-13）音色、响度、演奏台大谱表与母带级 Limiter 全面升级：接入 10 档离线真实采样与经典波表/合成器音色（MIT FluidR3_GM + Apache-2.0 96 谐波波表 + Juno-60 立体声合唱 + 手动 Attack/Release 防爆音包络）、+8.5 dB 响度增强与三级平滑宽 Knee 母带级 Limiter（宽 Knee 压缩 + 柔 Knee 砖墙限幅 + 4× 过采样 C2 安全软限幅）及三处联动主音量/静音（0–150%）、钢琴演奏台下方实时大谱表五线谱（实时和弦/8 组连奏轨迹双模式、跟随调号/无调号切换与全向防挤压排印）、全 60 条调式与 MusicXML 4.0 统一本位自然大/小调调号、三和弦/Tension 强锁定防错拼写与独立「默认 ♯ / 默认 ♭」开关、音阶页自动挂接外接 MIDI 与强对比高亮联动、154px 象牙/乌木强提示教学钢琴键盘、手动底部常驻钢琴演奏台与对称双层单行硬件机架、去 AI 味自然工作室视觉体系（零 Emoji）；全量测试扩至 20 套 315 项。
 - **2.0.0**（2026-12-13）界面与交互全面升级：推出暖纸/墨岩/青石/炭黑四套工作室主题与四组矿物主色（全线性 SVG 图标、零 Emoji）；新增底部常驻可折叠 8 槽迷你进行台 Dock、Lookahead 节拍器与 7 拍号/0.5 拍八分自动符杠、SATB 声部锁定与一键修复、7 类高阶和声与负和声镜像、五声雅乐/清乐/燕乐三七声预设、交互式钢琴/吉他指板、PianoTeq 风格 49/61/88 键实时演奏台与双向 WebMIDI、MusicXML 4.0 导出；补齐 20 套 280 项自动化测试并修复多项跨模块边界问题。
 - **1.1.5**（2026-11-14）正确性与安全收尾：分享链接/备份里的和弦文本不再能注入 HTML（入口白名单清洗 + 出口转义）；切调式后级数越界不再让和弦谱与进行台编辑器整块停更；听辨测验的纯律音准、SATB 平行五/八度的方向判据、借用和弦的级数记号、6/8 拍时值名、五度叠置在日本五声里被截成一个音——一并修正。听感：进行台在纯律 + A4≠440 时基准错、drone 不跟 A4、播放中切卡被过期定时器抢回高亮、A/B 差异音不跟八度，都已修。导出：特征音暖色不再丢，桌面版把 Bravura 以 base64 内嵌进 SVG。口径：A/B 对比改看「耳朵听到的那条音阶」（含偏音与变形，撞音去重），「五度叠置」只对纯五声成立（加偏音时留在原位但不可选）。
 - **1.1.4**（2026-10-30）便携兜底：数据根默认落在 exe 旁的 `userdata\`，不再依赖 `%LOCALAPPDATA%`——被组策略锁死用户目录的机器也能跑；日志在主目录写不进去时退到临时目录；同版本附带纯网页包（零依赖）。
@@ -419,12 +432,13 @@ node tests\stage.test.mjs        node tests\bundle.test.mjs
 
 ```
 index.html       ← 构建产物，双击可用（别直接改它）
-build.mjs        ← node build.mjs：把 src/js/*.js 按文件名排序拼进 shell
+build.mjs        ← node build.mjs：把 src/js/*.js 与 assets/soundfonts/*.js 拼进 shell
 发版.mjs          ← node 发版.mjs：构建 + 测试 + 打包 + 归位到 release\
 VERSION          ← 版本号只改这里
-src/shell.html   ← 骨架，/*@JS*/ 是脚本插入点
-src/js/          ← 00–09b core（纯）/ 10–11 声音与MIDI / 20–35 渲染与乐器 / 40–52 视图 / 60 启动（共 35 模块）
-tests/           ← 20 套（280 项测试），含核心乐理、五线谱、进行台、演奏台、WebMIDI、MusicXML 与打包校验
+src/shell.html   ← 骨架，/*@JS*/ 与 /*@SOUNDS*/ 是插入点
+src/js/          ← 00–09b core（纯）/ 10–11 声音与MIDI（含 10a 波表）/ 20–35 渲染与乐器 / 40–52 视图 / 60 启动（共 37 模块）
+assets/soundfonts/ ← FluidR3_GM 离线采样音色数据（.js）与音色许可声明 LICENSE-SOUNDS.txt
+tests/           ← 20 套（315 项测试），含核心乐理、五线谱、进行台、演奏台、WebMIDI、MusicXML 与打包校验
 fonts/           ← Bravura.otf（SMuFL 雕版字体）+ OFL 授权
 packaging-webview2/ ← Windows 宿主：Host.cs（WinForms + WebView2）+ make-webview2.mjs
 release/         ← 正式产物 zip + manifest.json（不入库）

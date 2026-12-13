@@ -13,6 +13,8 @@ const WebMidiBridge = (function(){
   let lastError = null;
   let selectedInputId = null;
   let selectedOutputId = null;
+  let inputExplicitlyCleared = false;
+  let initPromise = null;
   let boundInputs = [];
   let pitchBendRange = 2;
 
@@ -286,28 +288,35 @@ const WebMidiBridge = (function(){
     boundInputs = [];
   }
 
+  function bindAllInputs(){
+    detachInputs();
+    selectedInputId = "all";
+    if(midiAccess && midiAccess.inputs && typeof midiAccess.inputs.forEach === "function"){
+      midiAccess.inputs.forEach(p => {
+        if(p && p.state !== "disconnected"){
+          p.onmidimessage = handleMidiMessage;
+          boundInputs.push(p);
+        }
+      });
+    }
+  }
+
   function selectInput(id){
     detachInputs();
     if(id === null || id === undefined || id === ""){
       selectedInputId = null;
+      inputExplicitlyCleared = true;
       notifyStatus("input");
       return true;
     }
+    inputExplicitlyCleared = false;
     if(!midiAccess){
       selectedInputId = null;
       notifyStatus("input");
       return false;
     }
     if(id === "*" || id === "all"){
-      selectedInputId = "all";
-      if(typeof midiAccess.inputs.forEach === "function"){
-        midiAccess.inputs.forEach(p => {
-          if(p && p.state !== "disconnected"){
-            p.onmidimessage = handleMidiMessage;
-            boundInputs.push(p);
-          }
-        });
-      }
+      bindAllInputs();
       notifyStatus("input");
       return true;
     }
@@ -379,9 +388,13 @@ const WebMidiBridge = (function(){
       return Promise.resolve(getState());
     }
     if(midiAccess && ready){
+      if(!inputExplicitlyCleared && !selectedInputId && !(opts && opts.autoSelectInput === false)){
+        bindAllInputs();
+      }
       notifyStatus("ready");
       return Promise.resolve(getState());
     }
+    if(initPromise) return initPromise;
     try{
       const p = navigator.requestMIDIAccess({ sysex: !!(opts && opts.sysex) });
       if(!p || typeof p.then !== "function"){
@@ -390,27 +403,41 @@ const WebMidiBridge = (function(){
         notifyStatus("error");
         return Promise.resolve(getState());
       }
-      return p.then(access => {
+      initPromise = p.then(access => {
+        initPromise = null;
         midiAccess = access;
         ready = true;
         lastError = null;
         try{ midiAccess.onstatechange = handleStateChange; }catch(_){}
+        // 默认自动监听全部已连接与后续热插拔的 MIDI 输入设备，确保任意页面按下琴键均可即时广播
+        if(!inputExplicitlyCleared && !selectedInputId && !(opts && opts.autoSelectInput === false)){
+          bindAllInputs();
+        }
         notifyStatus("ready");
         return getState();
       }, err => {
+        initPromise = null;
         midiAccess = null;
         ready = false;
         lastError = (err && err.message) ? err.message : "WebMIDI access denied";
         notifyStatus("error");
         return getState();
       });
+      return initPromise;
     }catch(err){
+      initPromise = null;
       midiAccess = null;
       ready = false;
       lastError = (err && err.message) ? err.message : "WebMIDI init error";
       notifyStatus("error");
       return Promise.resolve(getState());
     }
+  }
+
+  function autoInit(){
+    if(!isSupported()) return Promise.resolve(getState());
+    if(ready && midiAccess) return Promise.resolve(getState());
+    return init({ autoSelectInput: true });
   }
 
   function sendRaw(bytes, timestamp){
@@ -475,6 +502,7 @@ const WebMidiBridge = (function(){
 
   return {
     init: init,
+    autoInit: autoInit,
     isSupported: isSupported,
     getInputs: getInputs,
     getOutputs: getOutputs,
@@ -489,5 +517,6 @@ const WebMidiBridge = (function(){
     getState: getState,
     parseMessage: parseMessage,
     setPitchBendRange: setPitchBendRange,
+    getListenerCount: function(){ return inputListeners.length; },
   };
 })();

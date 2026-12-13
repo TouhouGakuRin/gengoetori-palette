@@ -25,14 +25,30 @@ const PTQ_BLACK_OFFSET = Object.freeze({
   10: 0.08,  // A# 略偏右
 });
 
-const PTQ_TIMBRES = [
-  {id: "grand",  label: "三角钢琴 Grand"},
-  {id: "ep",     label: "电钢 EP"},
-  {id: "harpsi", label: "羽管键琴 Harpsi"},
-  {id: "organ",  label: "管风琴 Organ"},
-  {id: "pad",    label: "合成垫 Pad"},
-  {id: "sine",   label: "纯正弦 Sine"},
+const PTQ_TIMBRE_GROUPS = [
+  {
+    label: "真实采样乐器",
+    items: [
+      {id: "grand",  label: "音乐会三角钢琴 Grand"},
+      {id: "ep",     label: "Rhodes 电钢 EP"},
+      {id: "harpsi", label: "古典羽管键琴 Harpsi"},
+      {id: "organ",  label: "拉杆管风琴 Organ"},
+      {id: "pad",    label: "梦幻合成垫 Pad"},
+    ],
+  },
+  {
+    label: "经典波表与合成器",
+    items: [
+      {id: "analog",  label: "Juno 模拟复音 Analog"},
+      {id: "fm_ep",   label: "DX7 晶体电钢 FM EP"},
+      {id: "strings", label: "丝绒弦乐合奏 Strings"},
+      {id: "lead",    label: "复古模拟主奏 Lead"},
+      {id: "sine",    label: "教学纯正弦 Sine"},
+    ],
+  },
 ];
+
+const PTQ_TIMBRES = PTQ_TIMBRE_GROUPS.flatMap(g => g.items);
 
 // 双排电脑键盘映射：code -> { semitone: 相对 baseC 的半音数, cap: 键帽印字 }
 const QWERTY_NOTE_MAP = Object.freeze({
@@ -73,12 +89,23 @@ const QWERTY_NOTE_MAP = Object.freeze({
 const PTQ_OCT_MIN = -2;
 const PTQ_OCT_MAX = 2;
 const PTQ_NOTE_NAMES = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
+const PTQ_NOTE_NAMES_SHARP = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
+const PTQ_NOTE_NAMES_FLAT  = ["C", "D♭", "D", "E♭", "E", "F", "G♭", "G", "A♭", "A", "B♭", "B"];
+const PTQ_STAFF_TRAIL_MAX = 8;
+const PTQ_STAFF_MERGE_MS = 95;
+const PTQ_PC_SHARP = [[0,0],[0,1],[1,0],[1,1],[2,0],[3,0],[3,1],[4,0],[4,1],[5,0],[5,1],[6,0]];
+const PTQ_PC_FLAT  = [[0,0],[1,-1],[1,0],[2,-1],[2,0],[3,0],[4,-1],[4,0],[5,-1],[5,0],[6,-1],[6,0]];
 
 const stage = {
   span: 61,
   oct: 0,
   guide: true,
   showKeys: true,
+  pinned: false,
+  accPref: "flat",
+  staffMode: "live",
+  staffFollowKey: true,
+  staffTrail: [],
   sustain: false,
   wired: false,
   midiBound: false,
@@ -111,11 +138,44 @@ function ptqEl(id){
   return document.getElementById(id);
 }
 
-function ptqMidiName(midi){
+function getStageAccPref(){
+  if(typeof state !== "undefined" && state && (state.accPref === "sharp" || state.accPref === "flat")){
+    stage.accPref = state.accPref;
+  }
+  return stage.accPref === "sharp" ? "sharp" : "flat";
+}
+
+function setStageAccPref(pref){
+  const next = pref === "sharp" ? "sharp" : "flat";
+  stage.accPref = next;
+  saveStagePref("mlab-acc-pref", "accPref", next);
+  syncStageAccPrefUI();
+  recomputeStageTrailSpelling();
+  updateStageHud();
+  renderStageStaff();
+  broadcastStageLiveMidis("accPref");
+  return stage.accPref;
+}
+
+function syncStageAccPrefUI(){
+  const cur = getStageAccPref();
+  const box = ptqEl("ptqAccPref");
+  if(box && typeof box.querySelectorAll === "function"){
+    box.querySelectorAll("[data-acc]").forEach(b => {
+      const on = b.dataset.acc === cur;
+      if(b.classList) b.classList.toggle("on", on);
+      if(typeof b.setAttribute === "function") b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+}
+
+function ptqMidiName(midi, accPref){
   const m = Math.round(Number(midi));
   const pc = ((m % 12) + 12) % 12;
   const oct = Math.floor(m / 12) - 1;
-  return PTQ_NOTE_NAMES[pc] + oct;
+  const pref = accPref === "sharp" || accPref === "flat" ? accPref : getStageAccPref();
+  const tbl = pref === "sharp" ? PTQ_NOTE_NAMES_SHARP : PTQ_NOTE_NAMES_FLAT;
+  return tbl[pc] + oct;
 }
 
 /* ---------- 力度纵深映射（纯函数） ---------- */
@@ -249,13 +309,85 @@ function buildQwertyLabelMap(){
   return map;
 }
 
-/* ---------- 视图激活判断 ---------- */
+/* ---------- 视图激活、底部常驻与全局 MIDI 归属 ---------- */
 
 function isPianoStageActive(){
   if(typeof document === "undefined") return false;
   if(document.body && document.body.dataset && document.body.dataset.view === "stage") return true;
   const sec = ptqEl("secStage");
   return !!(sec && sec.classList && typeof sec.classList.contains === "function" && sec.classList.contains("on"));
+}
+
+function isStageHandlingMidi(){
+  if(isPianoStageActive()) return true;
+  if(stage.pinned) return true;
+  return !!(typeof state !== "undefined" && state && state.stagePinned);
+}
+
+function syncStagePinUI(){
+  const on = !!stage.pinned;
+  if(typeof document !== "undefined" && document.body && document.body.classList){
+    document.body.classList.toggle("stage-pinned", on);
+  }
+  const btn = ptqEl("btnStagePin");
+  if(btn){
+    if(btn.classList) btn.classList.toggle("on", on);
+    if(typeof btn.setAttribute === "function") btn.setAttribute("aria-pressed", on ? "true" : "false");
+    btn.innerHTML = `${ptqIcon("pin")} ${on ? "取消常驻" : "固定底部常驻"}`;
+  }
+  const dockBtn = ptqEl("btnDockStagePin");
+  if(dockBtn){
+    if(dockBtn.classList) dockBtn.classList.toggle("on", on);
+    if(typeof dockBtn.setAttribute === "function") dockBtn.setAttribute("aria-pressed", on ? "true" : "false");
+    dockBtn.innerHTML = `${ptqIcon("piano")} ${on ? "收起琴键" : "琴键常驻"}`;
+  }
+}
+
+function syncPinnedStageMetrics(){
+  if(typeof document === "undefined" || !document.documentElement || !document.documentElement.style) return 0;
+  const rootStyle = document.documentElement.style;
+  const activePinned = !!(stage.pinned && !isPianoStageActive());
+  if(!activePinned){
+    if(typeof rootStyle.removeProperty === "function") rootStyle.removeProperty("--pinned-stage-h");
+    return 0;
+  }
+  const deckExpanded = !!(document.body && document.body.classList
+    && typeof document.body.classList.contains === "function"
+    && document.body.classList.contains("deck-expanded"));
+  let h = 0;
+  if(!deckExpanded){
+    const sec = ptqEl("secStage");
+    if(sec && typeof sec.getBoundingClientRect === "function"){
+      const rect = sec.getBoundingClientRect();
+      if(rect && isFinite(rect.height) && rect.height > 0) h = rect.height;
+    }
+  }
+  const finalH = Math.ceil(h > 0 ? h : (deckExpanded ? 37 : 178));
+  if(typeof rootStyle.setProperty === "function"){
+    rootStyle.setProperty("--pinned-stage-h", finalH + "px");
+  }
+  return finalH;
+}
+
+function setStagePinned(pinned){
+  const next = !!pinned;
+  const wasPinned = !!stage.pinned;
+  stage.pinned = next;
+  saveStagePref("mlab-stage-pinned", "stagePinned", next);
+  syncStagePinUI();
+  if(next){
+    wireStageOnce();
+    ensureStageMidiBound();
+    renderStageKeyboard();
+    syncStageRackControls();
+    syncStageGuide();
+    updateStageHud();
+    renderStageMidiPorts();
+  } else if(wasPinned && !isPianoStageActive()){
+    stageAllNotesOff();
+  }
+  syncPinnedStageMetrics();
+  return stage.pinned;
 }
 
 /* ---------- 状态持久化读写 ---------- */
@@ -265,6 +397,8 @@ function loadStagePrefs(){
     if(PTQ_SPANS[state.stageSpan]) stage.span = Number(state.stageSpan);
     if(typeof state.stageGuide === "boolean") stage.guide = state.stageGuide;
     if(typeof state.stageKeys === "boolean") stage.showKeys = state.stageKeys;
+    if(typeof state.stagePinned === "boolean") stage.pinned = state.stagePinned;
+    if(state.accPref === "sharp" || state.accPref === "flat") stage.accPref = state.accPref;
   }
   try{
     const sp = parseInt(localStorage.getItem("mlab-stage-span"), 10);
@@ -273,6 +407,14 @@ function loadStagePrefs(){
     if(g === "0" || g === "1") stage.guide = g === "1";
     const k = localStorage.getItem("mlab-stage-keys");
     if(k === "0" || k === "1") stage.showKeys = k === "1";
+    const pin = localStorage.getItem("mlab-stage-pinned");
+    if(pin === "0" || pin === "1") stage.pinned = pin === "1";
+    const ap = localStorage.getItem("mlab-acc-pref");
+    if(ap === "sharp" || ap === "flat") stage.accPref = ap;
+    const sm = localStorage.getItem("mlab-stage-staff-mode");
+    if(sm === "live" || sm === "trail") stage.staffMode = sm;
+    const sk = localStorage.getItem("mlab-stage-staff-keysig");
+    if(sk === "0" || sk === "1") stage.staffFollowKey = sk === "1";
   }catch(_){}
 }
 
@@ -292,6 +434,16 @@ function getStageActiveMidis(){
   for(const m of stage.heldBySource.keys()) set.add(m);
   for(const m of stage.sustainedMidis.values()) set.add(m);
   return Array.from(set).sort((a, b) => a - b);
+}
+
+function broadcastStageLiveMidis(source){
+  const active = getStageActiveMidis();
+  const meta = {source: source || "stage"};
+  if(typeof notifyGlobalLiveMidis === "function"){
+    try{ notifyGlobalLiveMidis(active, meta); }catch(_){}
+  } else if(typeof window !== "undefined" && typeof window.onGlobalLiveMidisChanged === "function"){
+    try{ window.onGlobalLiveMidisChanged(active, meta); }catch(_){}
+  }
 }
 
 function syncKeyVisual(midi){
@@ -321,7 +473,9 @@ function updateStageHud(){
   const metaEl = ptqEl("ptqChordMeta");
   const capBtn = ptqEl("btnPtqCapture");
   const active = getStageActiveMidis();
-  const t = typeof tonicObj === "function" ? tonicObj() : {pc: 0};
+  const mode = typeof activeMode === "function" ? activeMode() : null;
+  const t = typeof tonicObj === "function" ? tonicObj() : {pc: 0, li: 0, acc: 0};
+  const f = stageStaffFixedF(mode, t);
 
   if(!active.length){
     if(symEl){
@@ -329,19 +483,22 @@ function updateStageHud(){
       if(symEl.classList) symEl.classList.add("idle");
     }
     if(metaEl){
-      metaEl.textContent = stage.lastChordMidis.length
-        ? `上次：${stage.lastChordMidis.map(ptqMidiName).join(" ")} · 可直接点捕获`
-        : "鼠标滑奏 / 双排键盘 / 外接 MIDI 实时识别";
+      if(stage.lastChordMidis.length){
+        const lastSp = stageSpellCollection(stage.lastChordMidis, mode, t, f, stage.staffFollowKey);
+        metaEl.textContent = `上次：${lastSp.noteStr} · 可直接点捕获`;
+      } else {
+        metaEl.textContent = "鼠标滑奏 / 双排键盘 / 外接 MIDI 实时识别";
+      }
     }
     if(capBtn) capBtn.disabled = stage.lastChordMidis.length === 0;
     return null;
   }
 
   stage.lastChordMidis = active.slice();
-  const id = typeof identifyChord === "function" ? identifyChord(active, t.pc) : null;
-  const noteStr = active.map(ptqMidiName).join(" ");
+  const sp = stageSpellCollection(active, mode, t, f, stage.staffFollowKey);
+  const id = sp.id;
   if(symEl){
-    symEl.textContent = id ? id.symbol : noteStr;
+    symEl.textContent = sp.symbol || sp.noteStr;
     if(symEl.classList) symEl.classList.remove("idle");
   }
   if(metaEl){
@@ -351,7 +508,7 @@ function updateStageHud(){
       const segs = id.label.split(" · ");
       if(segs[1]) parts.push(segs[1]);
     }
-    parts.push(noteStr);
+    if(sp.noteStr) parts.push(sp.noteStr);
     metaEl.textContent = parts.join(" · ");
   }
   if(capBtn) capBtn.disabled = false;
@@ -380,7 +537,10 @@ function stageNoteOn(midi, velocity, source, opts){
     liveNoteOn(m, vel, Object.assign({a4: a4, tonicPc: tpc}, opts || {}));
   }
   syncKeyVisual(m);
+  recordStageStaffTrail(m, opts && isFinite(opts.now) ? opts.now : Date.now());
   updateStageHud();
+  renderStageStaff();
+  broadcastStageLiveMidis(src);
   return true;
 }
 
@@ -406,6 +566,8 @@ function stageNoteOff(midi, source, opts){
   }
   syncKeyVisual(m);
   updateStageHud();
+  renderStageStaff();
+  broadcastStageLiveMidis(src);
   return true;
 }
 
@@ -427,6 +589,8 @@ function setStageSustain(down, opts){
       syncKeyVisual(m);
     }
     updateStageHud();
+    renderStageStaff();
+    broadcastStageLiveMidis(opts && opts.fromMidi ? "midi" : "sustain");
   }
   return stage.sustain;
 }
@@ -451,6 +615,8 @@ function stageAllNotesOff(opts){
   if(led && led.classList) led.classList.remove("on");
   for(const m of affected) syncKeyVisual(m);
   updateStageHud();
+  renderStageStaff();
+  broadcastStageLiveMidis(opts && opts.fromMidi ? "midi" : "stage");
 }
 
 function stageCaptureToDeck(){
@@ -464,6 +630,338 @@ function stageCaptureToDeck(){
     return deckCaptureMidis(target);
   }
   return false;
+}
+
+/* ---------- 实时大谱表五线谱（#ptqStaffSvg） ---------- */
+
+function spellStageMidi(midi, mode, tonic, fixedF, followKey){
+  const m = Math.round(Number(midi));
+  const pc = ((m % 12) + 12) % 12;
+  const useKey = followKey !== false;
+
+  if(useKey && mode && tonic && typeof spell === "function"){
+    const sp = spell(mode, tonic);
+    if(Array.isArray(sp)){
+      const hitIdx = sp.findIndex(s => s && (((s.abs % 12) + 12) % 12) === pc);
+      if(hitIdx >= 0){
+        const hit = sp[hitIdx];
+        const li = hit.li;
+        const nacc = hit.nacc || 0;
+        const oct = typeof octaveFor === "function" ? octaveFor(li, m) : (Math.floor(m / 12) - 1);
+        const ch = typeof charNotes === "function" ? charNotes(mode) : {idx: []};
+        const isChar = Array.isArray(ch.idx) && ch.idx.indexOf(hitIdx) >= 0;
+        const letter = "CDEFGAB"[li];
+        const accSym = nacc > 0 ? "♯".repeat(nacc) : (nacc < 0 ? "♭".repeat(-nacc) : "");
+        return {
+          step: li + 7 * oct,
+          li: li,
+          nacc: nacc,
+          midi: m,
+          name: (hit.name || (letter + accSym)) + oct,
+          hi: isChar,
+        };
+      }
+    }
+  }
+
+  const preferFlat = (fixedF != null && isFinite(Number(fixedF)) && Number(fixedF) !== 0)
+    ? (Number(fixedF) < 0)
+    : (getStageAccPref() !== "sharp");
+  const pair = (preferFlat ? PTQ_PC_FLAT : PTQ_PC_SHARP)[pc];
+  const li = pair[0];
+  const nacc = pair[1];
+  const oct = typeof octaveFor === "function" ? octaveFor(li, m) : (Math.floor(m / 12) - 1);
+  const letter = "CDEFGAB"[li];
+  const accSym = nacc > 0 ? "♯".repeat(nacc) : (nacc < 0 ? "♭".repeat(-nacc) : "");
+  return {
+    step: li + 7 * oct,
+    li: li,
+    nacc: nacc,
+    midi: m,
+    name: letter + accSym + oct,
+    shortName: letter + accSym,
+    hi: false,
+  };
+}
+
+function stageSpellCollection(midis, mode, tonic, fixedF, followKey){
+  const pref = getStageAccPref();
+  const useFollow = followKey !== undefined ? !!followKey : !!stage.staffFollowKey;
+  if(typeof spellChordCollection === "function"){
+    return spellChordCollection(midis, {
+      tonicPc: tonic && isFinite(tonic.pc) ? tonic.pc : 0,
+      mode: mode || null,
+      tonic: tonic || null,
+      fixedF: fixedF,
+      followKey: useFollow,
+      accPref: pref,
+    });
+  }
+  const uniq = Array.from(new Set(
+    (Array.isArray(midis) ? midis : [])
+      .map(Number)
+      .filter(n => isFinite(n) && n >= 0 && n <= 127)
+      .map(Math.round)
+  )).sort((a, b) => a - b);
+  if(!uniq.length){
+    return {id: null, symbol: "", notes: [], noteStr: "", compactSub: "", treble: [], bass: []};
+  }
+  const notes = uniq.map(m => spellStageMidi(m, mode, tonic, fixedF, useFollow));
+  const treble = notes.filter(n => n.midi >= 60);
+  const bass = notes.filter(n => n.midi < 60);
+  const tpc = tonic && isFinite(tonic.pc) ? tonic.pc : 0;
+  const id = typeof identifyChord === "function" ? identifyChord(uniq, tpc, {flat: pref !== "sharp"}) : null;
+  const noteStr = notes.map(n => n.name).join(" ");
+  const compactSub = Array.from(new Set(notes.map(n => n.shortName || n.name))).join(" ");
+  return {
+    id: id,
+    symbol: id ? id.symbol : noteStr,
+    notes: notes,
+    noteStr: noteStr,
+    compactSub: compactSub,
+    treble: treble,
+    bass: bass,
+  };
+}
+
+function splitStageGrandNotes(midis, mode, tonic, fixedF, followKey){
+  const res = stageSpellCollection(midis, mode, tonic, fixedF, followKey);
+  return {
+    treble: res.treble,
+    bass: res.bass,
+    notes: res.notes,
+    symbol: res.symbol,
+    noteStr: res.noteStr,
+    compactSub: res.compactSub,
+    id: res.id,
+  };
+}
+
+function stageStaffFixedF(mode, tonic){
+  if(!stage.staffFollowKey) return 0;
+  if(typeof keyFifthsFor === "function" && mode && tonic){
+    try{ return keyFifthsFor(mode, tonic); }catch(_){}
+  }
+  return 0;
+}
+
+function stageStaffChordMeta(midis, tonic, mode, fixedF){
+  const m = mode !== undefined ? mode : (typeof activeMode === "function" ? activeMode() : null);
+  const t = tonic || (typeof tonicObj === "function" ? tonicObj() : {pc: 0, li: 0, acc: 0});
+  const f = fixedF !== undefined ? fixedF : stageStaffFixedF(m, t);
+  const sp = stageSpellCollection(midis, m, t, f, stage.staffFollowKey);
+  return {
+    label: sp.symbol || sp.noteStr,
+    sub: sp.noteStr,
+    compactSub: sp.notes.length <= 1 ? sp.noteStr : sp.compactSub,
+    sp: sp,
+  };
+}
+
+function recomputeStageTrailSpelling(){
+  if(!stage.staffTrail.length) return;
+  const mode = typeof activeMode === "function" ? activeMode() : null;
+  const tonic = typeof tonicObj === "function" ? tonicObj() : {pc: 0, li: 0, acc: 0};
+  const f = stageStaffFixedF(mode, tonic);
+  for(const item of stage.staffTrail){
+    const meta = stageStaffChordMeta(item.midis, tonic, mode, f);
+    item.label = meta.label;
+    item.sub = meta.sub;
+    item.compactSub = meta.compactSub;
+  }
+}
+
+function recordStageStaffTrail(midi, nowMs){
+  const m = Math.round(Number(midi));
+  if(!isFinite(m) || m < 0 || m > 127) return;
+  const now = isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const mode = typeof activeMode === "function" ? activeMode() : null;
+  const tonic = typeof tonicObj === "function" ? tonicObj() : {pc: 0, li: 0, acc: 0};
+  const f = stageStaffFixedF(mode, tonic);
+  const last = stage.staffTrail.length ? stage.staffTrail[stage.staffTrail.length - 1] : null;
+  const anyPrevActive = !!(last && last.midis.some(pm =>
+    pm !== m && (stage.heldBySource.has(pm) || stage.sustainedMidis.has(pm))
+  ));
+
+  if(last && (now - last.ts) <= PTQ_STAFF_MERGE_MS && anyPrevActive){
+    if(last.midis.indexOf(m) < 0){
+      last.midis.push(m);
+      last.midis.sort((a, b) => a - b);
+    }
+    last.ts = now;
+    const meta = stageStaffChordMeta(last.midis, tonic, mode, f);
+    last.label = meta.label;
+    last.sub = meta.sub;
+    last.compactSub = meta.compactSub;
+    return;
+  }
+
+  const meta = stageStaffChordMeta([m], tonic, mode, f);
+  stage.staffTrail.push({
+    midis: [m],
+    label: meta.label,
+    sub: meta.sub,
+    compactSub: meta.compactSub,
+    ts: now,
+  });
+  while(stage.staffTrail.length > PTQ_STAFF_TRAIL_MAX){
+    stage.staffTrail.shift();
+  }
+}
+
+function clearStageStaffTrail(){
+  stage.staffTrail.length = 0;
+  renderStageStaff();
+}
+
+function syncStageStaffControls(f, mode, tonic){
+  const infoEl = ptqEl("ptqStaffKeyInfo");
+  if(infoEl){
+    if(!stage.staffFollowKey){
+      infoEl.textContent = "大谱表 · 无调号 (C)";
+    } else {
+      const tStr = (tonic && typeof noteName === "function") ? noteName(tonic.li, tonic.acc) : "C";
+      const mName = mode && mode.cn ? mode.cn : "";
+      const sigTxt = (typeof keySigLabel === "function" && mode)
+        ? keySigLabel(mode, f)
+        : (f === 0 ? "无升降号" : (Math.abs(f) + " 个" + (f > 0 ? "升号" : "降号")));
+      infoEl.textContent = `${sigTxt}${mName ? " · " + tStr + " " + mName : ""}`;
+    }
+  }
+  const modeBox = ptqEl("ptqStaffMode");
+  if(modeBox && typeof modeBox.querySelectorAll === "function"){
+    modeBox.querySelectorAll("[data-mode]").forEach(b => {
+      const on = b.dataset.mode === stage.staffMode;
+      if(b.classList) b.classList.toggle("on", on);
+      if(typeof b.setAttribute === "function") b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+  const ksBtn = ptqEl("btnPtqStaffKeySig");
+  if(ksBtn){
+    if(ksBtn.classList) ksBtn.classList.toggle("on", !!stage.staffFollowKey);
+    if(typeof ksBtn.setAttribute === "function") ksBtn.setAttribute("aria-pressed", stage.staffFollowKey ? "true" : "false");
+  }
+  const clrBtn = ptqEl("btnPtqStaffClear");
+  if(clrBtn){
+    clrBtn.hidden = stage.staffMode !== "trail" || stage.staffTrail.length === 0;
+  }
+  syncStageAccPrefUI();
+}
+
+function renderStageStaff(){
+  const svg = ptqEl("ptqStaffSvg");
+  if(!svg) return false;
+  // 底部常驻且非全页 stage 视图时谱表被 CSS 隐藏，跳过 SVG 重绘
+  if(stage.pinned && !isPianoStageActive()) return false;
+
+  const mode = typeof activeMode === "function" ? activeMode() : null;
+  const tonic = typeof tonicObj === "function" ? tonicObj() : {pc: 0, li: 0, acc: 0};
+  const f = stageStaffFixedF(mode, tonic);
+  syncStageStaffControls(f, mode, tonic);
+
+  const emptyEl = ptqEl("ptqStaffEmpty");
+  const mkEmpty = () => ({notes: [], label: "", sub: ""});
+  const trebleGroups = [];
+  const bassGroups = [];
+  let isEmpty = true;
+
+  if(stage.staffMode === "trail"){
+    const list = stage.staffTrail.slice(-PTQ_STAFF_TRAIL_MAX);
+    isEmpty = list.length === 0;
+    if(isEmpty){
+      for(let i = 0; i < 4; i++){
+        trebleGroups.push(mkEmpty());
+        bassGroups.push(mkEmpty());
+      }
+    } else {
+      list.forEach((item, idx) => {
+        const sp = stageSpellCollection(item.midis, mode, tonic, f, stage.staffFollowKey);
+        const isLast = idx === list.length - 1;
+        const trailSub = sp.notes.length <= 1
+          ? sp.noteStr
+          : Array.from(new Set(sp.notes.map(n => n.shortName || n.name))).join(" · ");
+        trebleGroups.push({
+          notes: sp.treble,
+          midis: sp.treble.map(n => n.midi),
+          label: sp.symbol || item.label || "",
+          sub: "",
+          hi: isLast,
+          active: isLast,
+        });
+        bassGroups.push({
+          notes: sp.bass,
+          midis: sp.bass.map(n => n.midi),
+          label: "",
+          sub: trailSub || item.compactSub || item.sub || "",
+          hi: isLast,
+          active: isLast,
+        });
+      });
+      while(trebleGroups.length < 4){
+        trebleGroups.push(mkEmpty());
+        bassGroups.push(mkEmpty());
+      }
+    }
+  } else {
+    const active = getStageActiveMidis();
+    isEmpty = active.length === 0;
+    if(isEmpty){
+      for(let i = 0; i < 3; i++){
+        trebleGroups.push(mkEmpty());
+        bassGroups.push(mkEmpty());
+      }
+    } else {
+      const sp = stageSpellCollection(active, mode, tonic, f, stage.staffFollowKey);
+      const liveSub = sp.notes.map(n => n.name).join(" · ");
+      trebleGroups.push(mkEmpty());
+      trebleGroups.push({
+        notes: sp.treble,
+        midis: sp.treble.map(n => n.midi),
+        label: sp.symbol || sp.noteStr,
+        sub: "",
+        active: true,
+      });
+      trebleGroups.push(mkEmpty());
+      bassGroups.push(mkEmpty());
+      bassGroups.push({
+        notes: sp.bass,
+        midis: sp.bass.map(n => n.midi),
+        label: "",
+        sub: liveSub,
+        active: true,
+      });
+      bassGroups.push(mkEmpty());
+    }
+  }
+
+  if(emptyEl) emptyEl.hidden = !isEmpty;
+
+  if(typeof drawGrand === "function"){
+    const isLive = stage.staffMode !== "trail";
+    const res = drawGrand(trebleGroups, bassGroups, {
+      fixedF: f,
+      scale: 2.0,
+      slotW: isLive ? 136 : 86,
+      alignColumns: true,
+      stageStyle: true,
+    });
+    if(res){
+      const w = Math.ceil(res.W);
+      const h = Math.ceil(res.H);
+      svg.setAttribute("viewBox", "0 0 " + w + " " + h);
+      svg.setAttribute("width", String(w));
+      svg.setAttribute("height", String(h));
+      svg.innerHTML = res.markup;
+    }
+  }
+  if(stage.staffMode === "trail"){
+    const canvas = ptqEl("ptqStaffCanvas");
+    if(canvas && isFinite(canvas.scrollWidth) && isFinite(canvas.clientWidth)
+      && canvas.scrollWidth > canvas.clientWidth){
+      canvas.scrollLeft = canvas.scrollWidth;
+    }
+  }
+  return true;
 }
 
 /* ---------- 调式引导灯 ---------- */
@@ -519,6 +1017,7 @@ function flashStageMidiLed(){
 
 function handleStageMidiMessage(msg){
   if(!msg || !msg.type) return;
+  if(!isStageHandlingMidi()) return;
   flashStageMidiLed();
   if(msg.type === "noteon"){
     stageNoteOn(msg.midi, msg.velocity, "midi", {fromMidi: true, channel: msg.channel});
@@ -586,13 +1085,12 @@ function ensureStageMidiBound(){
   WebMidiBridge.onStatus(snap => renderStageMidiPorts(snap));
   if(!stage.midiInited && WebMidiBridge.isSupported()){
     stage.midiInited = true;
-    WebMidiBridge.init().then(snap => {
-      if(snap && snap.ready && snap.inputs && snap.inputs.length && !snap.inputId){
-        WebMidiBridge.selectInput("all");
-      } else {
-        renderStageMidiPorts(snap);
-      }
-    });
+    const initPromise = typeof WebMidiBridge.autoInit === "function"
+      ? WebMidiBridge.autoInit()
+      : WebMidiBridge.init();
+    if(initPromise && typeof initPromise.then === "function"){
+      initPromise.then(snap => renderStageMidiPorts(snap));
+    }
   } else {
     renderStageMidiPorts();
   }
@@ -600,11 +1098,29 @@ function ensureStageMidiBound(){
 
 /* ---------- 渲染琴床与工具机架 ---------- */
 
+function computeStageDegreeMap(){
+  const degMap = new Map();
+  if(typeof activeMode !== "function" || typeof tonicObj !== "function" || typeof spell !== "function") return degMap;
+  const m = activeMode();
+  const t = tonicObj();
+  if(!m || !t) return degMap;
+  try{
+    const sp = spell(m, t);
+    if(Array.isArray(sp)){
+      sp.forEach(s => {
+        if(s && isFinite(s.abs)) degMap.set(((s.abs % 12) + 12) % 12, s.roman || "");
+      });
+    }
+  }catch(_){}
+  return degMap;
+}
+
 function renderStageKeyboard(){
   const kb = ptqEl("ptqKeyboard");
   if(!kb) return null;
   const layout = buildStagePianoLayout(stage.span, stage.oct);
   const gMap = stage.guide ? computeGuideMap() : new Map();
+  const dMap = stage.guide ? computeStageDegreeMap() : new Map();
   const qMap = buildQwertyLabelMap();
 
   if(kb.classList){
@@ -621,6 +1137,8 @@ function renderStageKeyboard(){
     const active = stage.heldBySource.has(k.midi) || stage.sustainedMidis.has(k.midi);
     const actCls = active ? " active" : "";
     const qCap = qMap.get(k.midi) || "";
+    const degTxt = role ? (dMap.get(k.pc) || "") : "";
+    const degLabel = degTxt ? `<span class="ptq-deg">${degTxt}</span>` : "";
     const cLabel = (!k.isBlack && k.isC) ? `<span class="ptq-clab">${k.note}</span>` : "";
     const qLabel = qCap ? `<span class="ptq-qkey">${qCap}</span>` : "";
     const cls = (k.isBlack ? "ptq-bk" : "ptq-wk") + guideCls + actCls;
@@ -628,6 +1146,7 @@ function renderStageKeyboard(){
     return `<div class="${cls}" style="${style}" data-midi="${k.midi}" data-pc="${k.pc}" data-note="${k.note}" `
       + `role="button" tabindex="-1" aria-label="${k.note}">`
       + `<span class="ptq-guide-dot" aria-hidden="true"></span>`
+      + degLabel
       + qLabel
       + cLabel
       + `</div>`;
@@ -648,14 +1167,25 @@ function renderStageKeyboard(){
 function syncStageRackControls(){
   const timSel = ptqEl("ptqTimbre");
   if(timSel){
-    const curT = typeof getTimbre === "function" ? getTimbre()
+    const rawT = typeof getTimbre === "function" ? getTimbre()
       : ((typeof state !== "undefined" && state && state.timbre) ? state.timbre : "grand");
+    const curT = PTQ_TIMBRES.some(t => t.id === rawT) ? rawT : "grand";
     if(!timSel.options || !timSel.options.length){
-      timSel.innerHTML = PTQ_TIMBRES.map(t =>
-        `<option value="${t.id}"${t.id === curT ? " selected" : ""}>${t.label}</option>`).join("");
-    } else {
-      timSel.value = PTQ_TIMBRES.some(t => t.id === curT) ? curT : "grand";
+      timSel.innerHTML = PTQ_TIMBRE_GROUPS.map(g =>
+        `<optgroup label="${g.label}">`
+        + g.items.map(t => `<option value="${t.id}"${t.id === curT ? " selected" : ""}>${t.label}</option>`).join("")
+        + `</optgroup>`
+      ).join("");
     }
+    timSel.value = curT;
+  }
+
+  const volEl = ptqEl("ptqVol");
+  if(volEl && (typeof document === "undefined" || document.activeElement !== volEl)){
+    const vol = typeof getMasterVolume === "function"
+      ? getMasterVolume()
+      : ((typeof state !== "undefined" && state && isFinite(Number(state.volume))) ? Number(state.volume) : 100);
+    volEl.value = String(Math.max(0, Math.min(150, Math.round(vol))));
   }
 
   const revEl = ptqEl("ptqReverb");
@@ -746,7 +1276,7 @@ function wireStageOnce(){
   if(stage.wired) return;
   stage.wired = true;
 
-  // 音色切换
+  // 音色切换（支持 10 档主音色，切采样音色即时预热 SoundBankEngine）
   const timSel = ptqEl("ptqTimbre");
   if(timSel){
     timSel.addEventListener("change", () => {
@@ -755,7 +1285,51 @@ function wireStageOnce(){
       if(typeof store !== "undefined" && store && typeof store.set === "function"){
         try{ store.set("timbre", v); }catch(_){}
       }
+      if(typeof SoundBankEngine !== "undefined" && SoundBankEngine
+        && typeof SoundBankEngine.hasSample === "function" && SoundBankEngine.hasSample(v)
+        && typeof SoundBankEngine.ensureLoaded === "function"){
+        const ctx = typeof audio === "function" ? audio(true) : null;
+        if(ctx){
+          try{ SoundBankEngine.ensureLoaded(ctx, v); }catch(_){}
+        }
+      }
     });
+  }
+
+  // 全局主音量可拖调数值框（0–150%）
+  const volEl = ptqEl("ptqVol");
+  if(volEl){
+    const applyVol = v => {
+      const raw = Number(v);
+      const clamped = Math.max(0, Math.min(150, Math.round(isFinite(raw) ? raw : 100)));
+      if(typeof applyMasterVolume === "function"){
+        applyMasterVolume(clamped, false);
+      } else {
+        if(typeof setMasterVolume === "function") setMasterVolume(clamped);
+        saveStagePref("mlab-volume", "volume", clamped);
+      }
+    };
+    if(typeof bindScrubNumber === "function"){
+      bindScrubNumber(volEl, {min: 0, max: 150, step: 1, defaultVal: 100, onChange: applyVol});
+    }
+    volEl.addEventListener("input", () => applyVol(volEl.value));
+    volEl.addEventListener("change", () => applyVol(volEl.value));
+  }
+
+  // 底部常驻开关
+  const pinBtn = ptqEl("btnStagePin");
+  if(pinBtn) pinBtn.addEventListener("click", () => setStagePinned(!stage.pinned));
+
+  // 监听视口与 #secStage 尺寸变化，保持 --pinned-stage-h 零遮挡同步
+  if(typeof window !== "undefined" && typeof window.addEventListener === "function"){
+    window.addEventListener("resize", syncPinnedStageMetrics);
+  }
+  const secStageEl = ptqEl("secStage");
+  if(secStageEl && typeof ResizeObserver === "function"){
+    try{
+      const ro = new ResizeObserver(() => syncPinnedStageMetrics());
+      ro.observe(secStageEl);
+    }catch(_){}
   }
 
   // 混响可拖调数值框（0–60%）
@@ -854,6 +1428,38 @@ function wireStageOnce(){
   const capBtn = ptqEl("btnPtqCapture");
   if(capBtn) capBtn.addEventListener("click", () => stageCaptureToDeck());
 
+  // 实时五线谱模式切换、调号跟随与清空连奏轨迹
+  const staffModeBox = ptqEl("ptqStaffMode");
+  if(staffModeBox && typeof staffModeBox.querySelectorAll === "function"){
+    staffModeBox.querySelectorAll("[data-mode]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const next = btn.dataset.mode === "trail" ? "trail" : "live";
+        if(next === stage.staffMode) return;
+        stage.staffMode = next;
+        try{ localStorage.setItem("mlab-stage-staff-mode", next); }catch(_){}
+        renderStageStaff();
+      });
+    });
+  }
+  const staffKsBtn = ptqEl("btnPtqStaffKeySig");
+  if(staffKsBtn) staffKsBtn.addEventListener("click", () => {
+    stage.staffFollowKey = !stage.staffFollowKey;
+    try{ localStorage.setItem("mlab-stage-staff-keysig", stage.staffFollowKey ? "1" : "0"); }catch(_){}
+    recomputeStageTrailSpelling();
+    updateStageHud();
+    renderStageStaff();
+  });
+  const staffClrBtn = ptqEl("btnPtqStaffClear");
+  if(staffClrBtn) staffClrBtn.addEventListener("click", () => clearStageStaffTrail());
+
+  // 默认 ♯ / 默认 ♭ 独立升降号倾向开关
+  const accPrefBox = ptqEl("ptqAccPref");
+  if(accPrefBox && typeof accPrefBox.querySelectorAll === "function"){
+    accPrefBox.querySelectorAll("[data-acc]").forEach(btn => {
+      btn.addEventListener("click", () => setStageAccPref(btn.dataset.acc));
+    });
+  }
+
   // WebMIDI 端口选择
   const inSel = ptqEl("ptqMidiIn");
   if(inSel) inSel.addEventListener("change", () => {
@@ -911,7 +1517,7 @@ function wireStageOnce(){
     if(typeof window !== "undefined" && typeof window.addEventListener === "function"){
       window.addEventListener("pointerup", endPointer);
       window.addEventListener("blur", () => {
-        if(isPianoStageActive()) stageAllNotesOff();
+        if(isStageHandlingMidi()) stageAllNotesOff();
       });
     }
   }
@@ -931,22 +1537,24 @@ function isEditableTarget(el){
 
 function handleStageKeyDown(e){
   if(typeof document !== "undefined" && typeof document.querySelector === "function" && document.querySelector("dialog[open]")) return;
-  if(!isPianoStageActive()) return;
+  const fullActive = isPianoStageActive();
+  const pinnedActive = !!stage.pinned;
+  if(!fullActive && !pinnedActive) return;
   if(e.ctrlKey || e.metaKey || e.altKey) return;
   if(isEditableTarget(e.target)) return;
 
   const code = e.code;
-  if(code === "Space"){
+  if(fullActive && code === "Space"){
     if(typeof e.preventDefault === "function") e.preventDefault();
     if(!e.repeat) setStageSustain(true);
     return;
   }
-  if(code === "BracketLeft"){
+  if(fullActive && code === "BracketLeft"){
     if(typeof e.preventDefault === "function") e.preventDefault();
     if(!e.repeat) shiftStageOct(-1);
     return;
   }
-  if(code === "BracketRight"){
+  if(fullActive && code === "BracketRight"){
     if(typeof e.preventDefault === "function") e.preventDefault();
     if(!e.repeat) shiftStageOct(1);
     return;
@@ -991,16 +1599,21 @@ function renderPianoStage(){
   loadStagePrefs();
   wireStageOnce();
   ensureStageMidiBound();
+  syncStagePinUI();
   renderStageKeyboard();
   syncStageRackControls();
   syncStageGuide();
   updateStageHud();
+  renderStageStaff();
   renderStageMidiPorts();
+  syncPinnedStageMetrics();
 }
 
 function syncPianoStageTheme(){
   syncStageRackControls();
   syncStageGuide();
+  renderStageStaff();
+  syncPinnedStageMetrics();
 }
 
 if(typeof uiRegister === "function"){

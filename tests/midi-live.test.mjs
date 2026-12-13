@@ -19,6 +19,8 @@ const FILES = [
   "03-core-theory.js",
   "08-core-rhythm.js",
   "10-audio-engine.js",
+  "10a-wavetables.js",
+  "10b-soundbank-engine.js",
   "11-webmidi-bridge.js",
 ];
 
@@ -28,7 +30,9 @@ function loadRuntime() {
   const factory = new Function(
     "state",
     code +
-      "\nreturn {METERS,meterOf,TIMBRES,setTimbre,getTimbre,setEnvAttack,getEnvAttack,setEnvRelease,getEnvRelease," +
+      "\nreturn {METERS,meterOf,WAVETABLES,SoundBankEngine,TIMBRES,setTimbre,getTimbre," +
+      "setMasterVolume,getMasterVolume,setMuted,isMuted," +
+      "setEnvAttack,getEnvAttack,setEnvRelease,getEnvRelease," +
       "setReverbMix,getReverbMix,audio,toneAt,stopVoices," +
       "liveNoteOn,liveNoteOff,setSustainPedal,getSustainPedal,setPitchBend,getPitchBend," +
       "allLiveNotesOff,getActiveLiveMidis,playMetronomeClick,meterSpecForPlayer," +
@@ -46,6 +50,10 @@ function createRichMockAudioEnv(opts = {}) {
     convolvers: [],
     buffers: [],
     bufSources: [],
+    delays: [],
+    panners: [],
+    periodicWaves: [],
+    decodedCount: 0,
     disconnected: 0,
   };
 
@@ -120,12 +128,14 @@ function createRichMockAudioEnv(opts = {}) {
       const n = {
         kind: "osc",
         type: "sine",
+        periodicWave: null,
         frequency: makeParam(440),
         startedAt: null,
         stoppedAt: null,
         onended: null,
         connected: [],
         disconnected: false,
+        setPeriodicWave(w) { this.periodicWave = w; this.type = "custom"; },
         connect(dst) { this.connected.push(dst); },
         disconnect() { if (!this.disconnected) { this.disconnected = true; created.disconnected++; } },
         start(t = 0) { this.startedAt = t; },
@@ -135,6 +145,48 @@ function createRichMockAudioEnv(opts = {}) {
       created.oscs.push(n);
       return n;
     }
+    createPeriodicWave(real, imag) {
+      const w = { kind: "periodicWave", real, imag };
+      created.periodicWaves.push(w);
+      return w;
+    }
+    createDelay(maxDelay = 1) {
+      const n = {
+        kind: "delay",
+        maxDelay,
+        delayTime: makeParam(0),
+        connected: [],
+        disconnected: false,
+        connect(dst) { this.connected.push(dst); },
+        disconnect() { if (!this.disconnected) { this.disconnected = true; created.disconnected++; } },
+      };
+      created.delays.push(n);
+      return n;
+    }
+    createStereoPanner() {
+      const n = {
+        kind: "panner",
+        pan: makeParam(0),
+        connected: [],
+        disconnected: false,
+        connect(dst) { this.connected.push(dst); },
+        disconnect() { if (!this.disconnected) { this.disconnected = true; created.disconnected++; } },
+      };
+      created.panners.push(n);
+      return n;
+    }
+    decodeAudioData(ab) {
+      created.decodedCount++;
+      const dur = opts.decodedDuration || 4.0;
+      const sr = 32000;
+      return Promise.resolve({
+        duration: dur,
+        sampleRate: sr,
+        length: Math.floor(dur * sr),
+        numberOfChannels: 1,
+        byteLength: ab ? ab.byteLength : 0,
+      });
+    }
     createBuffer(channels, length, sampleRate) {
       const chData = [];
       for (let c = 0; c < channels; c++) chData.push(new Float32Array(length));
@@ -142,6 +194,7 @@ function createRichMockAudioEnv(opts = {}) {
         numberOfChannels: channels,
         length,
         sampleRate,
+        duration: length / (sampleRate || 48000),
         getChannelData(c) { return chData[c]; },
       };
       created.buffers.push(buf);
@@ -151,8 +204,13 @@ function createRichMockAudioEnv(opts = {}) {
       const n = {
         kind: "bufsrc",
         buffer: null,
+        playbackRate: makeParam(1),
+        loop: false,
+        loopStart: 0,
+        loopEnd: 0,
         startedAt: null,
         stoppedAt: null,
+        onended: null,
         connected: [],
         disconnected: false,
         connect(dst) { this.connected.push(dst); },
@@ -833,6 +891,220 @@ test("WebMIDI 防回环回归：CC123 fromMidi 防回显与 60ms 出站签名回
     assert.equal(received[1].midi, 67);
   } finally {
     globalThis.window = prevWin;
+    if (prevNav) Object.defineProperty(globalThis, "navigator", prevNav);
+    else delete globalThis.navigator;
+  }
+});
+
+/* ---------- 5. v2.1 真采样多键区引擎、PeriodicWave 波表、Juno 立体声合唱、2-op FM 与全局 MIDI 广播 ---------- */
+
+test("v2.1 合成器引擎：PeriodicWave 缓存、Juno 立体声 BBD 合唱、DX7 2-op FM 与主音量/静音", () => {
+  const { RichMockAudioContext, created } = createRichMockAudioEnv();
+  const prevWin = globalThis.window;
+  globalThis.window = { AudioContext: RichMockAudioContext };
+  try {
+    const rt = loadRuntime();
+    rt.audio();
+
+    // Juno-60 立体声 BBD 合唱总线：双延迟线 + 双立体声声像 + 双 LFO
+    assert.equal(created.delays.length, 2, "应构建双延迟线 Juno-60 立体声合唱");
+    assert.equal(created.panners.length, 2, "双延迟线应配左右立体声声像");
+    assert.ok(created.panners[0].pan.value < 0 && created.panners[1].pan.value > 0);
+
+    // analog：双失谐 PeriodicWave(saw) + 共振 VCF + 合唱发送
+    rt.setTimbre("analog");
+    const vAnalog = rt.toneAt(60, 0, 0.5, 0.9, 440);
+    assert.ok(vAnalog.oscs.some(o => o.periodicWave), "analog 应使用 WAVETABLES.saw PeriodicWave");
+    assert.ok(vAnalog.filt.Q.value >= 2.5, "analog 应启用共振低通 VCF");
+    assert.ok(vAnalog.extraNodes && vAnalog.extraNodes.length >= 1, "analog 应向立体声合唱总线发送信号");
+
+    // 同一波表再次起音命中缓存，不重复 createPeriodicWave
+    const pwBefore = created.periodicWaves.length;
+    rt.toneAt(64, 0, 0.5, 0.9, 440);
+    assert.equal(created.periodicWaves.length, pwBefore, "PeriodicWave 应按 AudioContext 缓存复用");
+
+    // fm_ep：2-op FM 调制器连接载波 frequency + dyna_ep 波表 + 合唱
+    rt.setTimbre("fm_ep");
+    const vFm = rt.toneAt(62, 0, 0.6, 0.9, 440);
+    assert.ok(vFm.extraSources && vFm.extraSources.length >= 1, "fm_ep 应创建 2-op FM 调制振荡器");
+    assert.ok(vFm.oscs.some(o => o.periodicWave), "fm_ep 应叠加 dyna_ep 波表体声");
+
+    // strings & lead 均使用对应 PeriodicWave 且零报错
+    rt.setTimbre("strings");
+    const vStr = rt.liveNoteOn(60, 0.8);
+    assert.ok(vStr.oscs.some(o => o.periodicWave), "strings 应使用 WAVETABLES.strings");
+    rt.liveNoteOff(60);
+
+    rt.setTimbre("lead");
+    const vLead = rt.toneAt(67, 0, 0.4, 0.9, 440);
+    assert.ok(vLead.oscs.some(o => o.periodicWave), "lead 应使用 WAVETABLES.tb303 / saw");
+    assert.ok(vLead.filt.Q.value >= 3.5, "lead 应配置高共振滤波");
+
+    // 主音量与静音平滑控制（setTargetAtTime）
+    assert.equal(rt.setMasterVolume(125), 125);
+    assert.equal(rt.getMasterVolume(), 125);
+    assert.ok(created.gains[0].gain.ops.some(op => op[0] === "target"), "调节主音量应使用平滑 setTargetAtTime 防拉链噪");
+    assert.equal(rt.setMuted(true), true);
+    assert.equal(created.gains[0].gain.value, 0);
+    assert.equal(rt.setMuted(false), false);
+    assert.ok(created.gains[0].gain.value > 2.0);
+  } finally {
+    globalThis.window = prevWin;
+  }
+});
+
+test("v2.1 SoundBankEngine：多键区匹配、Mock decodeAudioData 并发去重、回退与真实采样播放/弯音", async () => {
+  const { RichMockAudioContext, created } = createRichMockAudioEnv({ decodedDuration: 4.0 });
+  const prevWin = globalThis.window;
+  const prevTone = globalThis._tone_0000_FluidR3_GM_sf2_file;
+  globalThis.window = { AudioContext: RichMockAudioContext };
+  try {
+    // 1. 无 _tone_* 全局时优雅返回 false 并无缝回退合成器
+    delete globalThis._tone_0000_FluidR3_GM_sf2_file;
+    const rt = loadRuntime();
+    assert.equal(rt.SoundBankEngine.hasSample("grand"), false);
+    rt.setTimbre("grand");
+    const fallbackVoice = rt.toneAt(60, 0, 0.5, 0.9, 440);
+    assert.ok(fallbackVoice && !fallbackVoice.isSample, "无采样全局时应无缝回退至合成器");
+
+    // 2. 注入两键区 Mock FluidR3_GM 采样数据（低音区 0..59 orig=4800，高音区 60..127 orig=6000）
+    const fakeMp3B64 = Buffer.from("ID3MOCKMP3DATA").toString("base64");
+    globalThis._tone_0000_FluidR3_GM_sf2_file = {
+      zones: [
+        { keyRangeLow: 0, keyRangeHigh: 59, originalPitch: 4800, coarseTune: 0, fineTune: 0, loopStart: 32000, loopEnd: 64000, sampleRate: 32000, file: fakeMp3B64 },
+        { keyRangeLow: 60, keyRangeHigh: 127, originalPitch: 6000, coarseTune: 0, fineTune: 0, loopStart: 32000, loopEnd: 64000, sampleRate: 32000, file: fakeMp3B64 },
+      ],
+    };
+
+    assert.equal(rt.SoundBankEngine.hasSample("grand"), true);
+    assert.equal(rt.SoundBankEngine.hasSample("piano"), true);
+    const ctx = rt.audio();
+
+    // 尚未解码完成前调用 toneAt：立即无缝回退合成器，同时后台启动解码
+    const preDecodeVoice = rt.toneAt(64, 0, 0.5, 0.9, 440);
+    assert.ok(preDecodeVoice && !preDecodeVoice.isSample, "异步解码未就绪前应回退合成器零阻塞");
+
+    // 并发多次 ensureLoaded 防重复解码（2 个 zone 总计仅解码 2 次）
+    const [ok1, ok2] = await Promise.all([
+      rt.SoundBankEngine.ensureLoaded(ctx, "grand"),
+      rt.SoundBankEngine.ensureLoaded(ctx, "grand"),
+    ]);
+    assert.equal(ok1, true);
+    assert.equal(ok2, true);
+    assert.equal(created.decodedCount, 2, "并发 ensureLoaded 必须防重复解码（仅解码 2 个 zone）");
+
+    // 解码完成后 toneAt(64=E4) 命中 60..127 键区，playbackRate = 2^(4/12)，启用 loop 且完整延伸 Release + 归零晚停
+    const sampleVoice = rt.toneAt(64, 0, 0.5, 0.9, 440);
+    assert.equal(sampleVoice.isSample, true, "解码完成后应走真实多键区采样播放");
+    const src = sampleVoice.oscs[0];
+    assert.ok(Math.abs(src.playbackRate.value - Math.pow(2, 4 / 12)) < 1e-6, "E4 相对 C4(6000) 应准确计算 playbackRate");
+    assert.equal(src.loop, true, "有效 loopStart/loopEnd 应启用延音循环");
+    assert.equal(src.loopStart, 1.0);
+    assert.equal(src.loopEnd, 2.0);
+    const lastOp = sampleVoice.g.gain.ops[sampleVoice.g.gain.ops.length - 1];
+    assert.equal(lastOp[0], "lin");
+    assert.equal(lastOp[1], 0, "采样声部释音尾必须严格归零至 0.0");
+    assert.ok(src.stoppedAt >= lastOp[2] + 0.025 - 1e-9, "采样声部必须晚于归零 >= 25ms 才 stop");
+
+    // 实时弹奏采样 + 实时弯音 + 平滑释音
+    const liveSample = rt.liveNoteOn(64, 0.85);
+    assert.equal(liveSample.isSample, true);
+    rt.setPitchBend(2);
+    assert.ok(Math.abs(liveSample.oscs[0].playbackRate.value - Math.pow(2, 6 / 12)) < 1e-6,
+      "实时弯音 +2 半音应精确更新采样 playbackRate");
+    rt.setPitchBend(0);
+    ctx.currentTime = 1.4;
+    rt.liveNoteOff(64);
+    const liveZero = liveSample.g.gain.ops[liveSample.g.gain.ops.length - 1];
+    assert.equal(liveZero[1], 0);
+    assert.ok(liveSample.oscs[0].stoppedAt >= liveZero[2] + 0.025 - 1e-9);
+    liveSample.oscs[0].onended();
+    assert.equal(liveSample.cleaned, true);
+  } finally {
+    globalThis.window = prevWin;
+    if (prevTone !== undefined) globalThis._tone_0000_FluidR3_GM_sf2_file = prevTone;
+    else delete globalThis._tone_0000_FluidR3_GM_sf2_file;
+  }
+});
+
+test("v2.1 SoundBankEngine 回归：0880 Pad 重叠键区优先最窄跨度匹配且启用 1.1..4.5ms 短周期循环", async () => {
+  const { RichMockAudioContext } = createRichMockAudioEnv({ decodedDuration: 4.0 });
+  const prevWin = globalThis.window;
+  const prevPad = globalThis._tone_0880_FluidR3_GM_sf2_file;
+  globalThis.window = { AudioContext: RichMockAudioContext };
+  try {
+    const fakeMp3B64 = Buffer.from("ID3MOCKPADDATA").toString("base64");
+    // 复刻真实 0880_FluidR3_GM_sf2_file.js 的 5 个键区（含 [1] 全键域 0..96 重叠层与短单周期循环）
+    globalThis._tone_0880_FluidR3_GM_sf2_file = {
+      zones: [
+        { keyRangeLow: 0,  keyRangeHigh: 45, originalPitch: 4500, coarseTune: 0, fineTune: 0, loopStart: 189,    loopEnd: 590,    sampleRate: 44100, file: fakeMp3B64 },
+        { keyRangeLow: 0,  keyRangeHigh: 96, originalPitch: 7600, coarseTune: 0, fineTune: 0, loopStart: 120000, loopEnd: 155510, sampleRate: 44100, file: fakeMp3B64 },
+        { keyRangeLow: 46, keyRangeHigh: 57, originalPitch: 5700, coarseTune: 0, fineTune: 0, loopStart: 93,     loopEnd: 294,    sampleRate: 44100, file: fakeMp3B64 },
+        { keyRangeLow: 58, keyRangeHigh: 69, originalPitch: 6900, coarseTune: 0, fineTune: 0, loopStart: 8,      loopEnd: 109,    sampleRate: 44100, file: fakeMp3B64 },
+        { keyRangeLow: 70, keyRangeHigh: 96, originalPitch: 8100, coarseTune: 0, fineTune: 0, loopStart: 125,    loopEnd: 175,    sampleRate: 44100, file: fakeMp3B64 },
+      ],
+    };
+
+    const rt = loadRuntime();
+    rt.setTimbre("pad");
+    const ctx = rt.audio();
+    assert.equal(await rt.SoundBankEngine.ensureLoaded(ctx, "pad"), true);
+
+    const cases = [
+      { midi: 45, expectedOrig: 45, expectedLoopMs: (590 - 189) / 44.1 },
+      { midi: 46, expectedOrig: 57, expectedLoopMs: (294 - 93) / 44.1 },
+      { midi: 58, expectedOrig: 69, expectedLoopMs: (109 - 8) / 44.1 },
+      { midi: 70, expectedOrig: 81, expectedLoopMs: (175 - 125) / 44.1 },
+    ];
+    for (const c of cases) {
+      const v = rt.toneAt(c.midi, 0, 0.8, 0.9, 440);
+      assert.equal(v.isSample, true, `MIDI ${c.midi} 应走真实采样`);
+      const src = v.oscs[0];
+      const wantRate = Math.pow(2, (c.midi - c.expectedOrig) / 12);
+      assert.ok(Math.abs(src.playbackRate.value - wantRate) < 1e-6,
+        `MIDI ${c.midi} 应命中 orig=${c.expectedOrig * 100} 键区而非被全键域 [1] 截胡`);
+      assert.equal(src.loop, true, `MIDI ${c.midi} 短周期循环 (${c.expectedLoopMs.toFixed(2)}ms) 必须开启`);
+      assert.ok(Math.abs((src.loopEnd - src.loopStart) * 1000 - c.expectedLoopMs) < 0.05,
+        `MIDI ${c.midi} 循环窗口长度应精确匹配`);
+    }
+  } finally {
+    globalThis.window = prevWin;
+    if (prevPad !== undefined) globalThis._tone_0880_FluidR3_GM_sf2_file = prevPad;
+    else delete globalThis._tone_0880_FluidR3_GM_sf2_file;
+  }
+});
+
+test("v2.1 WebMIDI 全局广播：autoInit 自动监听全部输入（含热插拔）并向多订阅者同步广播", async () => {
+  const midiEnv = createMockMidiEnv();
+  const inA = midiEnv.addInput("kbd-a", "Main Keyboard");
+  const prevNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { value: midiEnv.nav, configurable: true, writable: true });
+  try {
+    const rt = loadRuntime();
+    const bridge = rt.WebMidiBridge;
+    const subAudio = [];
+    const subKeyboardView = [];
+    bridge.onInput(m => subAudio.push(m));
+    bridge.onInput(m => subKeyboardView.push(m));
+    assert.equal(bridge.getListenerCount(), 2);
+
+    // 无需手动 selectInput，autoInit 即自动绑定全部输入
+    const st = await bridge.autoInit();
+    assert.equal(st.ready, true);
+    assert.equal(st.inputId, "all");
+
+    inA.emit([0x90, 60, 100]);
+    inA.emit([0xB0, 64, 127]);
+    assert.equal(subAudio.length, 2, "音频订阅者应收到全部 MIDI 事件");
+    assert.equal(subKeyboardView.length, 2, "乐器视图订阅者应同步收到全部 MIDI 事件");
+
+    // 启动后热插拔新键盘：无需重选立即广播
+    const inB = midiEnv.addInput("kbd-b", "HotPlug Controller");
+    midiEnv.access.triggerStateChange(inB);
+    inB.emit([0x90, 67, 110]);
+    assert.equal(subAudio.length, 3);
+    assert.equal(subKeyboardView[2].midi, 67);
+  } finally {
     if (prevNav) Object.defineProperty(globalThis, "navigator", prevNav);
     else delete globalThis.navigator;
   }

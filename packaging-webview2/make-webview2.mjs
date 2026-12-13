@@ -84,6 +84,10 @@ if (fs.existsSync(assetSrc)) {
       fs.copyFileSync(path.join(assetSrc, f), path.join(appDir, "assets", f));
     }
   }
+  const soundLic = path.join(assetSrc, "soundfonts", "LICENSE-SOUNDS.txt");
+  if (fs.existsSync(soundLic)) {
+    fs.copyFileSync(soundLic, path.join(appDir, "assets", "LICENSE-SOUNDS.txt"));
+  }
 }
 const lic = path.join(root, "LICENSE");
 if (fs.existsSync(lic)) fs.copyFileSync(lic, path.join(appDir, "LICENSE.txt"));

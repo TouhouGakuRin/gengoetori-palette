@@ -88,11 +88,40 @@ function sanitizeQuizStatsValue(v){
   }
 }
 
+const BACKUP_TIMBRE_WHITELIST = [
+  "grand", "ep", "harpsi", "organ", "pad",
+  "analog", "fm_ep", "strings", "lead", "sine",
+  "piano", "tri",
+];
+
 function sanitizeClampedInt(v, lo, hi, fallback){
   if(v === null || v === undefined) return String(fallback);
   const n = Math.round(Number(String(v).trim()));
   if(!isFinite(n)) return String(fallback);
   return String(Math.max(lo, Math.min(hi, n)));
+}
+
+function sanitizeBoolStr(v, fallback){
+  if(v === null || v === undefined) return fallback;
+  const s = String(v).trim().toLowerCase();
+  if(s === "1" || s === "true") return "1";
+  if(s === "0" || s === "false") return "0";
+  return fallback;
+}
+
+function sanitizeTimbreValue(v){
+  const s = String(v == null ? "" : v).trim();
+  return BACKUP_TIMBRE_WHITELIST.indexOf(s) >= 0 ? s : "grand";
+}
+
+function sanitizeStageStaffMode(v){
+  const s = String(v == null ? "" : v).trim();
+  return (s === "live" || s === "trail") ? s : "live";
+}
+
+function sanitizeAccPref(v){
+  const s = String(v == null ? "" : v).trim();
+  return (s === "sharp" || s === "flat") ? s : "flat";
 }
 
 /* 解析并校验；不认识的一律拒绝，不做"尽力而为"的猜测 */
@@ -129,6 +158,13 @@ function parseBackup(text){
     else if(k === "mlab-quiz-stats") out[k] = sanitizeQuizStatsValue(v);
     else if(k === "mlab-attack") out[k] = sanitizeClampedInt(v, 5, 250, 15);
     else if(k === "mlab-release") out[k] = sanitizeClampedInt(v, 60, 2000, 320);
+    else if(k === "mlab-volume") out[k] = sanitizeClampedInt(v, 0, 150, 100);
+    else if(k === "mlab-muted") out[k] = sanitizeBoolStr(v, "0");
+    else if(k === "mlab-stage-pinned") out[k] = sanitizeBoolStr(v, "0");
+    else if(k === "mlab-stage-staff-mode") out[k] = sanitizeStageStaffMode(v);
+    else if(k === "mlab-stage-staff-keysig") out[k] = sanitizeBoolStr(v, "1");
+    else if(k === "mlab-acc-pref") out[k] = sanitizeAccPref(v);
+    else if(k === "mlab-timbre") out[k] = sanitizeTimbreValue(v);
     else out[k] = v;
   }
   const count = Object.keys(out).length;

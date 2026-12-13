@@ -100,6 +100,17 @@ test("buildMusicXmlScale：基础大调/小调音阶输出合法 MusicXML 4.0 �
   assert.ok(xmlEb.includes("<fifths>-3</fifths>"), "Eb 大调应为 3 个降号");
   assert.ok(xmlEb.includes("<beats>3</beats>") && xmlEb.includes("<beat-type>4</beat-type>"));
   assertMeasureDurations(xmlEb, 6);
+
+  // 本位自然大小调调号：C 利底亚 0 调号 + 显式 F#，D 多利亚 -1 调号 + 显式 B 还原
+  const xmlCLyd = ML.buildMusicXmlScale(byId("lyd"), tonicOf(0), { meter: "4/4" });
+  assertValidMusicXml(xmlCLyd);
+  assert.ok(xmlCLyd.includes("<fifths>0</fifths>"), "C 利底亚 MusicXML 应为 0 调号");
+  assert.ok(xmlCLyd.includes("<accidental>sharp</accidental>"), "C 利底亚应显式写出 F# 临时升号");
+
+  const xmlDDor = ML.buildMusicXmlScale(byId("dor"), tonicOf(2), { meter: "4/4" });
+  assertValidMusicXml(xmlDDor);
+  assert.ok(xmlDDor.includes("<fifths>-1</fifths>"), "D 多利亚 MusicXML 应为 1 个降号");
+  assert.ok(xmlDDor.includes("<accidental>natural</accidental>"), "D 多利亚应显式写出 B 临时还原号");
 });
 
 test("buildMusicXmlScale：完整支持全部 7 种拍号与八分符杠 <beam>", () => {

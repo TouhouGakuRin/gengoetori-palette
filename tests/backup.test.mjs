@@ -146,6 +146,13 @@ test("v2.0 全部新增 mlab-* 键导出、清洗与安全恢复往返", () => {
     "mlab-reverb": "0.35",
     "mlab-attack": "28",
     "mlab-release": "480",
+    "mlab-volume": "125",
+    "mlab-muted": "0",
+    "mlab-stage-pinned": "1",
+    "mlab-stage-staff-mode": "trail",
+    "mlab-stage-staff-keysig": "0",
+    "mlab-acc-pref": "sharp",
+    "mlab-timbre": "analog",
     "mlab-lib-col": "1",
     "mlab-stage-span": "88",
     "mlab-stage-guide": "1",
@@ -171,7 +178,7 @@ test("v2.0 全部新增 mlab-* 键导出、清洗与安全恢复往返", () => {
     assert.equal(ls.getItem(k), v, `${k} 应原样恢复`);
   }
 
-  // 畸形/注入 mlab-quiz-stats 与越界 mlab-attack/mlab-release 应被安全清洗
+  // 畸形/注入 mlab-quiz-stats 与越界 mlab-attack/mlab-release/mlab-volume/mlab-muted/mlab-stage-pinned/mlab-timbre 应被安全清洗
   const dirty = JSON.stringify({
     format: api.BACKUP_FORMAT,
     version: 1,
@@ -179,6 +186,13 @@ test("v2.0 全部新增 mlab-* 键导出、清洗与安全恢复往返", () => {
       "mlab-quiz-stats": JSON.stringify({ correct: 99, total: 10, streak: -3, bestStreak: 2, xss: "<img src=x>" }),
       "mlab-attack": "999",
       "mlab-release": "bad-num",
+      "mlab-volume": "260",
+      "mlab-muted": "true",
+      "mlab-stage-pinned": "false",
+      "mlab-stage-staff-mode": "invalid-mode",
+      "mlab-stage-staff-keysig": "not-bool",
+      "mlab-acc-pref": "natural",
+      "mlab-timbre": "not-a-timbre",
     },
   });
   const cleaned = api.parseBackup(dirty);
@@ -188,4 +202,22 @@ test("v2.0 全部新增 mlab-* 键导出、清洗与安全恢复往返", () => {
   });
   assert.equal(cleaned.entries["mlab-attack"], "250");
   assert.equal(cleaned.entries["mlab-release"], "320");
+  assert.equal(cleaned.entries["mlab-volume"], "150");
+  assert.equal(cleaned.entries["mlab-muted"], "1");
+  assert.equal(cleaned.entries["mlab-stage-pinned"], "0");
+  assert.equal(cleaned.entries["mlab-stage-staff-mode"], "live");
+  assert.equal(cleaned.entries["mlab-stage-staff-keysig"], "1");
+  assert.equal(cleaned.entries["mlab-acc-pref"], "flat");
+  assert.equal(cleaned.entries["mlab-timbre"], "grand");
+
+  // 全部 10 档主音色均应通过 mlab-timbre 白名单校验
+  for(const tb of ["grand", "ep", "harpsi", "organ", "pad", "analog", "fm_ep", "strings", "lead", "sine"]){
+    const r = api.parseBackup(JSON.stringify({
+      format: api.BACKUP_FORMAT,
+      version: 1,
+      entries: { "mlab-timbre": tb },
+    }));
+    assert.equal(r.ok, true);
+    assert.equal(r.entries["mlab-timbre"], tb, `音色 ${tb} 应在备份白名单中`);
+  }
 });

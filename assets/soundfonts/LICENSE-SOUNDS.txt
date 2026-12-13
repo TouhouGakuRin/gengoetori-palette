@@ -1,0 +1,67 @@
+Third-Party Sound & Wavetable Assets License Notices
+====================================================
+
+1. FluidR3_GM SoundFont & WebAudioFont Data (MIT License)
+-------------------------------------------------------
+Files:
+  - 0000_FluidR3_GM_sf2_file.js (Acoustic Grand Piano)
+  - 0040_FluidR3_GM_sf2_file.js (Electric Piano 1 / Rhodes)
+  - 0060_FluidR3_GM_sf2_file.js (Harpsichord)
+  - 0160_FluidR3_GM_sf2_file.js (Drawbar Organ)
+  - 0880_FluidR3_GM_sf2_file.js (Pad 1 / New Age / Fantasia)
+
+Source:
+  https://github.com/surikov/webaudiofontdata
+
+FluidR3_GM SoundFont (Frank Wen):
+  Copyright (c) 2000-2008, 2013 Frank Wen (FluidR3_GM.sf2)
+  Licensed under the MIT License.
+
+WebAudioFont Data (Sergey Surkov):
+  MIT License
+
+  Copyright (c) 2017 Srgy Surkv
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+2. Web Audio Samples Wave Tables (Apache License, Version 2.0)
+--------------------------------------------------------------
+Derived into: src/js/10a-wavetables.js
+  - 01_Saw (saw)
+  - 11_TB303_Square (tb303)
+  - Chorus_Strings (strings)
+  - Wurlitzer (wurlitzer)
+  - Dyna_EP_Bright (dyna_ep)
+
+Source:
+  https://github.com/GoogleChromeLabs/web-audio-samples/tree/main/src/demos/wavetable-synth/wave-tables
+
+  Copyright 2016 Google Inc. All Rights Reserved.
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.

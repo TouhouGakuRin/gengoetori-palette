@@ -26,9 +26,25 @@ for (const f of files) {
   parts.push(`/* ===== ${f} ===== */\n${code.trimEnd()}`);
 }
 const banner = `/* built ${new Date().toISOString()} · ${files.length} modules */`;
-const out = shell.replace("/*@JS*/", () => [banner, ...parts].join("\n\n"))
+let out = shell.replace("/*@JS*/", () => [banner, ...parts].join("\n\n"))
   .replaceAll("__VERSION__", version);
 
+let soundFiles = [];
+if (out.includes("/*@SOUNDS*/")) {
+  const sfDir = join(here, "assets/soundfonts");
+  try {
+    soundFiles = (await readdir(sfDir)).filter(f => f.endsWith(".js")).sort();
+  } catch {
+    soundFiles = [];
+  }
+  const sfParts = [];
+  for (const f of soundFiles) {
+    const code = await readFile(join(sfDir, f), "utf8");
+    sfParts.push(`/* ===== ${f} ===== */\n${code.trimEnd()}`);
+  }
+  out = out.replace("/*@SOUNDS*/", () => sfParts.join("\n\n"));
+}
+
 await writeFile(join(here, "index.html"), out, "utf8");
-console.log(`built index.html · ${files.length} module(s) · ${out.length} chars`);
+console.log(`built index.html · ${files.length} module(s) · ${soundFiles.length} sound(s) · ${out.length} chars`);
 console.log(files.map(f => "  - " + f).join("\n"));

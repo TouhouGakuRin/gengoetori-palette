@@ -6,7 +6,7 @@
 // 跑法：node tests/bundle.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import vm from "node:vm";
@@ -14,11 +14,15 @@ import vm from "node:vm";
 const here = dirname(fileURLToPath(import.meta.url));
 const rootDir = join(here, "..");
 const jsDir = join(rootDir, "src", "js");
+const sfDir = join(rootDir, "assets", "soundfonts");
 const shellPath = join(rootDir, "src", "shell.html");
 
 const jsFiles = readdirSync(jsDir).filter(f => f.endsWith(".js")).sort();
 const sources = jsFiles.map(f => ({ name: f, code: readFileSync(join(jsDir, f), "utf8") }));
 const bundled = sources.map(s => `/* === ${s.name} === */\n${s.code}`).join("\n");
+
+const sfFiles = existsSync(sfDir) ? readdirSync(sfDir).filter(f => f.endsWith(".js")).sort() : [];
+const sfSources = sfFiles.map(f => ({ name: "assets/soundfonts/" + f, code: readFileSync(join(sfDir, f), "utf8") }));
 
 test("bundle：按字典序拼接全部 src/js/*.js 通过 vm.Script 语法校验（零重复 const/let/class）", () => {
   assert.ok(jsFiles.length >= 30, "src/js 模块数量异常: " + jsFiles.length);
@@ -73,4 +77,49 @@ test("bundle：全仓 src/shell.html 与全部 src/js/*.js 严格零 emoji 与�
   }
 
   assert.deepEqual(violations, [], "发现禁止的 emoji 或装饰符号：\n" + violations.join("\n"));
+});
+
+test("bundle：assets/soundfonts/*.js 独立语法校验且与 src/js/*.js 合并零顶层重名冲突", () => {
+  assert.ok(sfSources.length >= 1, "未找到 assets/soundfonts/*.js 采样文件");
+  for(const sf of sfSources){
+    assert.doesNotThrow(() => {
+      new vm.Script(sf.code, { filename: sf.name });
+    }, `采样库存在语法错误: ${sf.name}`);
+  }
+
+  const sfBundle = sfSources.map(s => `/* === ${s.name} === */\n${s.code}`).join("\n");
+  assert.doesNotThrow(() => {
+    new vm.Script(sfBundle + "\n" + bundled, { filename: "bundled-with-soundfonts.js" });
+  }, "assets/soundfonts/*.js 与 src/js/*.js 合并存在语法或顶层重复声明冲突");
+
+  // 扫描采样文件与 src/js 全部顶层 var/let/const/function/class 名称冲突
+  const topRe = /^(?:async\s+)?(?:function\s+([A-Za-z_$][\w$]*)|(?:var|const|let|class)\s+([A-Za-z_$][\w$]*))/gm;
+  const sfNames = new Map();
+  const dups = [];
+  for(const { name, code } of sfSources){
+    let m;
+    while((m = topRe.exec(code)) !== null){
+      const id = m[1] || m[2];
+      if(!id) continue;
+      if(sfNames.has(id) && sfNames.get(id) !== name){
+        dups.push(`${id} (${sfNames.get(id)} vs ${name})`);
+      } else {
+        sfNames.set(id, name);
+      }
+    }
+  }
+  for(const { name, code } of sources){
+    const cleaned = code
+      .replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, " "))
+      .replace(/\/\/[^\n]*/g, "");
+    let m;
+    while((m = topRe.exec(cleaned)) !== null){
+      const id = m[1] || m[2];
+      if(!id) continue;
+      if(sfNames.has(id)){
+        dups.push(`${id} (${sfNames.get(id)} vs src/js/${name})`);
+      }
+    }
+  }
+  assert.deepEqual(dups, [], "assets/soundfonts/*.js 与 src/js/*.js 存在顶层重名冲突：\n" + dups.join("\n"));
 });

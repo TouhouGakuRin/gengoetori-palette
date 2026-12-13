@@ -25,10 +25,14 @@ const PERSIST_KEY = {
   reverb: "mlab-reverb",
   attackMs: "mlab-attack",
   releaseMs: "mlab-release",
+  volume: "mlab-volume",
+  muted: "mlab-muted",
+  stagePinned: "mlab-stage-pinned",
   libCollapsed: "mlab-lib-col",
   stageSpan: "mlab-stage-span",
   stageGuide: "mlab-stage-guide",
   stageKeys: "mlab-stage-keys",
+  accPref: "mlab-acc-pref",
   quizFixedTonic: "mlab-quiz-fixed",
   // 「你现在在看哪」也要记：以前这些值只活在内存里，重启永远回到 C 伊奥尼亚
   A: "mlab-A",
@@ -46,13 +50,14 @@ const SESSION_KEYS = ["A", "tone", "B", "chord", "pentaChord", "b4", "b7"];
 
 const PERSIST_TYPE = {
   oct: "int", a4: "num", inv: "int", drone: "bool",
-  reverb: "num", attackMs: "int", releaseMs: "int", libCollapsed: "bool",
+  reverb: "num", attackMs: "int", releaseMs: "int",
+  volume: "int", muted: "bool", stagePinned: "bool", libCollapsed: "bool",
   stageSpan: "int", stageGuide: "bool", stageKeys: "bool", quizFixedTonic: "bool",
   tone: "int", chord: "int", b4: "int", b7: "int",
 };
 const PERSIST_RANGE = {
   oct: [-2, 2], a4: [400, 480], inv: [0, 3],
-  reverb: [0, 0.6], attackMs: [5, 250], releaseMs: [60, 2000],
+  reverb: [0, 0.6], attackMs: [5, 250], releaseMs: [60, 2000], volume: [0, 150],
   tone: [0, 11], chord: [0, 11],
 };
 const PERSIST_ENUM = {
@@ -60,9 +65,10 @@ const PERSIST_ENUM = {
   spread: ["open", "close"],
   theme: ["light", "dark", "slate", "carbon"],
   accent: ["cobalt", "vermilion", "celadon", "ochre"],
-  timbre: ["grand", "ep", "harpsi", "organ", "pad", "tri", "piano", "sine"],
+  timbre: ["grand", "ep", "harpsi", "organ", "pad", "analog", "fm_ep", "strings", "lead", "sine", "piano", "tri"],
   instView: ["piano", "guitar", "strip"],
   stageSpan: [49, 61, 88],
+  accPref: ["sharp", "flat"],
   pentaChord: ["tertian", "quintal"],
   tuning: ["et", "just"],
   b4: [0, 5, 6],
@@ -84,8 +90,9 @@ function migrateAccent(v){
 }
 
 function createStore(initial){
-  const data = Object.assign({}, initial || {});
+  const data = Object.assign({ accPref: "flat" }, initial || {});
   if(data.accent !== undefined) data.accent = migrateAccent(data.accent);
+  if(PERSIST_ENUM.accPref.indexOf(data.accPref) < 0) data.accPref = "flat";
   const subs = [];
   function clamp(k, v){
     if(PERSIST_TYPE[k] === "bool") return !!v;

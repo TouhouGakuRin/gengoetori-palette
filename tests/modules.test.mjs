@@ -116,3 +116,48 @@ test("stage 路由进入自动折叠左侧栏、离开调用 allLiveNotesOff 并
   env.showModule("deck");
   assert.equal(deckExpandCalls, 1, 'showModule("deck") 应调用 deckExpand(true)');
 });
+
+test("stage 离开时若 stagePinned 为真，仍会同步刷新底部常驻演奏台并恢复侧栏状态", () => {
+  const mkCls = () => {
+    const set = new Set();
+    return {
+      add: c => set.add(c),
+      remove: c => set.delete(c),
+      toggle: (c, f) => (f === undefined ? (set.has(c) ? set.delete(c) : set.add(c)) : (f ? set.add(c) : set.delete(c))),
+      contains: c => set.has(c),
+    };
+  };
+  const lib = { classList: mkCls() };
+  const secStage = { classList: mkCls() };
+  let stageOffCalls = 0;
+  let stageRenders = 0;
+  const timers = [];
+
+  const env = new Function(
+    "document", "window", "localStorage", "setTimeout", "clearTimeout",
+    "state", "stageAllNotesOff", "renderPianoStage",
+    modJs + "\nreturn { showModule };"
+  )(
+    {
+      body: { setAttribute(){} },
+      getElementById: id => ({ libPanel: lib, secStage }[id] || null),
+      querySelectorAll: () => [],
+    },
+    { scrollTo(){} },
+    { getItem: () => null, setItem(){} },
+    fn => { timers.push(fn); return timers.length; },
+    () => {},
+    { libCollapsed: true, stagePinned: true },
+    () => { stageOffCalls++; },
+    () => { stageRenders++; }
+  );
+
+  env.showModule("stage");
+  timers.forEach(fn => fn());
+  assert.equal(stageRenders, 1);
+
+  env.showModule("scale");
+  assert.equal(stageOffCalls, 1, "离开 stage 应调用 stageAllNotesOff");
+  assert.equal(lib.classList.contains("is-collapsed"), true, "离开 stage 应恢复 state.libCollapsed=true");
+  assert.equal(stageRenders, 2, "stagePinned=true 离开 stage 后应刷新底部常驻演奏台");
+});

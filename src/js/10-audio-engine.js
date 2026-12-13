@@ -109,11 +109,23 @@ function planDegree(mode, idx, tonic, o){
 
 /* ---------- 音频上下文、混响总线与音色表 ---------- */
 
-let AUDIO_CTX = null, AUDIO_MASTER = null, AUDIO_COMP = null;
+let AUDIO_CTX = null, AUDIO_MASTER = null, AUDIO_GLUE = null, AUDIO_COMP = null;
+let AUDIO_LIMITER_PRE = null, AUDIO_LIMITER_SHAPER = null;
 let AUDIO_CONVOLVER = null, AUDIO_DRY = null, AUDIO_WET = null;
+let AUDIO_CHORUS = null;
 let AUDIO_NOISE_BUF = null;
+const PERIODIC_WAVE_CACHE = typeof WeakMap === "function" ? new WeakMap() : null;
+const SOFT_LIMITER_SAMPLES = 8193;
+const SOFT_LIMITER_HEAD_SCALE = 4.0;
+const SOFT_LIMITER_KNEE_START = 0.72;
+const SOFT_LIMITER_CEILING = 0.94;
 let REVERB_MIX = 0.22;
 const REVERB_MAX = 0.6;
+const MASTER_VOL_MIN = 0;
+const MASTER_VOL_MAX = 150;
+const MASTER_BASE_GAIN = 2.25; // 较旧版 0.85 提升约 +8.5 dB，由总线压缩器温和保护防削波
+let MASTER_VOLUME_PCT = 100;
+let MASTER_MUTED = false;
 const MAX_VOICES = 32;
 const STOP_MIN_FADE = 0.045;
 const STOP_DEFAULT_FADE = 0.12;
@@ -132,104 +144,202 @@ let PLAY_GEN = 0;
 
 // 当前用哪套律制发声：et（十二平均律，默认）/ just（纯律，以 TUNING_ROOT 为主音）
 let AUDIO_TUNING = "et", TUNING_ROOT = 0;
-// 当前音色（见 TIMBRES），由设置面板改
-let AUDIO_TIMBRE = "tri";
+// 当前音色（默认音乐会三角钢琴 grand，保留旧 ID tri / piano 向后兼容）
+let AUDIO_TIMBRE = "grand";
 
 function setTuning(kind, tonicPc){
   AUDIO_TUNING = kind === "just" ? "just" : "et";
   if(tonicPc !== undefined && tonicPc !== null) TUNING_ROOT = ((tonicPc % 12) + 12) % 12;
 }
 
-/* 音色表：每种音色 = 一组泛音 + ADSR 包络 + 力度亮度映射与击弦瞬态参数。
-   保留全部 5 种既有音色 ID（tri / piano / ep / organ / sine）向后兼容，
-   新增 grand（音乐会三角钢琴）、harpsi（羽管键琴）、pad（温暖合成垫）。 */
+/* 音色表：完整 10 档乐器（真采样优先组 5 档 + 高保真波表/模拟/FM 合成器组 5 档），
+   保留旧 ID piano / tri 向后兼容不破坏历史存档与既有单测。
+   oscs 每项为 [频率倍数, 相对幅度, 波形或 "wt:<表名>", 可选静态失谐音分]。 */
 const TIMBRES = {
   grand: {
-    cn: "音乐会三角钢琴", en: "Concert Grand",
-    hint: "速度映射低通亮度 + 击弦瞬态噪声 + 非谐性温暖泛音",
+    cn: "音乐会三角钢琴", en: "Concert Grand", group: "sample",
+    hint: "FluidR3_GM 多键区真采样三角钢琴，附非谐性温暖合成兜底",
     oscs: [
-      [1, 1.0, "triangle"],
-      [1.0005, 0.32, "sine"],
-      [2.0008, 0.46, "sine"],
-      [3.0025, 0.22, "sine"],
-      [4.0055, 0.12, "sine"],
-      [5.010, 0.06, "sine"],
-      [6.017, 0.032, "sine"],
-      [7.026, 0.016, "sine"],
+      [1, 1.0, "triangle", 0],
+      [1.0005, 0.34, "sine", 2],
+      [2.0008, 0.46, "sine", 0],
+      [3.0025, 0.22, "sine", -1],
+      [4.0055, 0.12, "sine", 1],
+      [5.010, 0.06, "sine", 0],
+      [6.017, 0.032, "sine", 0],
+      [7.026, 0.016, "sine", 0],
     ],
-    attack: 0.004, decay: 0.72, hold: 0.18, cutoff: 4400, gain: 0.145, release: 0.36, relScale: 1.12,
+    attack: 0.004, decay: 0.72, hold: 0.18, cutoff: 4600, gain: 0.19, release: 0.36, relScale: 1.12,
     keyScale: true, percussive: true, velBright: 0.9, filterDecay: 0.85, transient: 0.022,
   },
 
-  tri: {
-    cn: "三角波", en: "Triangle",
-    hint: "原来的声音：三角波 + 一点二次泛音，最中性",
-    oscs: [[1, 1, "triangle"], [2.003, 0.28, "sine"]],
-    attack: 0.010, decay: 0.22, hold: 0.40, cutoff: 2800, gain: 0.16, release: 0.25, relScale: 0.82,
-  },
-
-  piano: {
-    cn: "钢琴", en: "Piano",
-    hint: "敲击感：分音多、起音快、高音衰减更短",
-    oscs: [
-      [1, 1, "triangle"], [2, 0.42, "sine"], [3, 0.20, "sine"],
-      [4, 0.11, "sine"], [5, 0.055, "sine"], [6, 0.028, "sine"],
-    ],
-    attack: 0.004, decay: 0.55, hold: 0.22, cutoff: 5200, gain: 0.15, release: 0.28, relScale: 0.90,
-    keyScale: true, percussive: true, velBright: 0.55, filterDecay: 0.65,
-  },
-
   ep: {
-    cn: "Rhodes 电钢", en: "Rhodes E-Piano",
-    hint: "软起音、温暖基频配金属簧片泛音铃声",
+    cn: "Rhodes 电钢", en: "Rhodes E-Piano", group: "sample",
+    hint: "FluidR3_GM Rhodes 真采样，附 Wurlitzer/Dyna 波表兜底",
     oscs: [
-      [1, 1.0, "sine"], [2, 0.24, "sine"], [3.001, 0.08, "sine"],
-      [4.002, 0.14, "sine"], [7.01, 0.035, "sine"],
+      [1, 0.92, "sine", 0], [1, 0.36, "wt:wurlitzer", 2],
+      [2, 0.22, "sine", 0], [4.002, 0.13, "sine", -2],
     ],
-    attack: 0.006, decay: 0.90, hold: 0.28, cutoff: 4200, gain: 0.165, release: 0.32, relScale: 1.00,
-    keyScale: true, percussive: true, velBright: 0.45, filterDecay: 0.75,
+    attack: 0.006, decay: 0.90, hold: 0.28, cutoff: 4400, gain: 0.20, release: 0.32, relScale: 1.00,
+    keyScale: true, percussive: true, velBright: 0.55, filterDecay: 0.75, chorus: 0.22,
   },
 
   harpsi: {
-    cn: "羽管键琴", en: "Harpsichord",
-    hint: "拨弦清脆明亮、起音极快、泛音丰富且短促收尾",
+    cn: "古典羽管键琴", en: "Harpsichord", group: "sample",
+    hint: "FluidR3_GM 羽管键琴真采样，清脆拨弦瞬态与丰富泛音",
     oscs: [
-      [1, 0.85, "sawtooth"], [2.001, 0.48, "triangle"],
-      [3.003, 0.26, "sine"], [4.006, 0.15, "sine"], [6.012, 0.08, "sine"],
+      [1, 0.85, "wt:saw", 0], [2.001, 0.48, "triangle", 0],
+      [3.003, 0.26, "sine", 0], [4.006, 0.15, "sine", 0], [6.012, 0.08, "sine", 0],
     ],
-    attack: 0.004, decay: 0.36, hold: 0.08, cutoff: 6800, gain: 0.125, release: 0.22, relScale: 0.72,
+    attack: 0.004, decay: 0.36, hold: 0.08, cutoff: 6800, gain: 0.16, release: 0.22, relScale: 0.72,
     keyScale: true, percussive: true, velBright: 0.35, filterDecay: 0.40, transient: 0.018,
   },
 
   organ: {
-    cn: "管风琴", en: "Organ",
-    hint: "纯分音叠加、没有起音噪，适合听和声",
-    oscs: [[1, 1, "sine"], [2, 0.50, "sine"], [3, 0.24, "sine"], [4, 0.11, "sine"]],
-    attack: 0.020, decay: 0.020, hold: 0.88, cutoff: 6000, gain: 0.13, release: 0.16, relScale: 0.55,
+    cn: "拉杆管风琴", en: "Drawbar Organ", group: "sample",
+    hint: "FluidR3_GM 拉杆风琴真采样，纯正谐波延音适合和声听辨",
+    oscs: [[1, 1, "sine", 0], [2, 0.50, "sine", 0], [3, 0.24, "sine", 0], [4, 0.11, "sine", 0]],
+    attack: 0.020, decay: 0.020, hold: 0.88, cutoff: 6000, gain: 0.16, release: 0.16, relScale: 0.55,
   },
 
   pad: {
-    cn: "温暖合成垫", en: "Warm Pad",
-    hint: "微失谐合唱叠音、缓慢起音与绵长尾韵",
+    cn: "梦幻合成垫", en: "Dream Pad", group: "sample",
+    hint: "FluidR3_GM New Age Pad 真采样 + 立体声合唱绵长尾韵",
     oscs: [
-      [1, 0.85, "triangle"], [1.0035, 0.55, "sine"], [0.9965, 0.55, "sine"],
-      [2.002, 0.28, "sine"], [3.0, 0.10, "sine"],
+      [1, 0.85, "triangle", 0], [1, 0.55, "sine", 6], [1, 0.55, "sine", -6],
+      [2.002, 0.28, "sine", 3], [3.0, 0.10, "sine", 0],
     ],
-    attack: 0.14, decay: 0.45, hold: 0.80, cutoff: 2400, gain: 0.13, release: 0.50, relScale: 1.50,
+    attack: 0.14, decay: 0.45, hold: 0.80, cutoff: 2600, gain: 0.17, release: 0.50, relScale: 1.50,
+    chorus: 0.48,
+  },
+
+  analog: {
+    cn: "Juno 模拟合成器", en: "Juno Analog Poly", group: "synth",
+    hint: "双失谐 Saw 波表 + 共振 VCF 包络 + 立体声 Juno BBD 合唱",
+    oscs: [
+      [1, 0.72, "wt:saw", -7],
+      [1, 0.72, "wt:saw", 7],
+      [0.5, 0.36, "triangle", 0],
+    ],
+    attack: 0.008, decay: 0.45, hold: 0.65, cutoff: 3400, filterQ: 2.8, gain: 0.19,
+    release: 0.34, relScale: 1.05, velBright: 0.85, filterDecay: 0.55, chorus: 0.65,
+  },
+
+  fm_ep: {
+    cn: "DX7 FM 电钢", en: "DX7 FM Crystal EP", group: "synth",
+    hint: "2-op FM 晶体泛音调制 + Dyna EP 温暖体声 + 立体声合唱",
+    oscs: [
+      [1, 0.84, "sine", 0],
+      [1, 0.44, "wt:dyna_ep", 3],
+    ],
+    fm: { ratio: 7, depthRatio: 2.2, decay: 0.26 },
+    attack: 0.005, decay: 0.85, hold: 0.30, cutoff: 5600, gain: 0.20,
+    release: 0.32, relScale: 1.00, keyScale: true, percussive: true,
+    velBright: 0.75, filterDecay: 0.70, chorus: 0.35,
+  },
+
+  strings: {
+    cn: "丝绒弦乐合奏", en: "Velvet Strings", group: "synth",
+    hint: "三声部失谐 Chorus Strings 波表 + 宽声场合唱与音乐厅混响",
+    oscs: [
+      [1, 0.62, "wt:strings", -9],
+      [1, 0.68, "wt:strings", 0],
+      [1, 0.62, "wt:strings", 9],
+      [2, 0.18, "sine", 4],
+    ],
+    attack: 0.14, decay: 0.35, hold: 0.84, cutoff: 3800, filterQ: 0.9, gain: 0.18,
+    release: 0.48, relScale: 1.45, velBright: 0.55, chorus: 0.58,
+  },
+
+  lead: {
+    cn: "复古模拟主奏", en: "Retro Analog Lead", group: "synth",
+    hint: "TB-303 方波 + Saw 波表 + 共振低通滤波，穿透力强",
+    oscs: [
+      [1, 0.76, "wt:tb303", 0],
+      [1, 0.56, "wt:saw", 5],
+      [2, 0.18, "triangle", -3],
+    ],
+    attack: 0.006, decay: 0.28, hold: 0.72, cutoff: 4200, filterQ: 4.0, gain: 0.18,
+    release: 0.24, relScale: 0.78, velBright: 0.85, filterDecay: 0.35, chorus: 0.25,
   },
 
   sine: {
-    cn: "正弦", en: "Sine",
+    cn: "教学纯正弦", en: "Pure Sine", group: "synth",
     hint: "只有一个正弦，最干净，练耳对音准最准",
-    oscs: [[1, 1, "sine"]],
-    attack: 0.008, decay: 0.015, hold: 0.90, cutoff: 9000, gain: 0.17, release: 0.20, relScale: 0.65,
+    oscs: [[1, 1, "sine", 0]],
+    attack: 0.008, decay: 0.015, hold: 0.90, cutoff: 9000, gain: 0.19, release: 0.20, relScale: 0.65,
+  },
+
+  // 向后兼容旧音色 ID
+  piano: {
+    cn: "明亮钢琴", en: "Bright Piano", group: "sample", legacy: true,
+    hint: "兼容旧版 ID：明亮钢琴真采样与泛音合成",
+    oscs: [
+      [1, 1, "triangle", 0], [2, 0.42, "sine", 0], [3, 0.20, "sine", 0],
+      [4, 0.11, "sine", 0], [5, 0.055, "sine", 0], [6, 0.028, "sine", 0],
+    ],
+    attack: 0.004, decay: 0.55, hold: 0.22, cutoff: 5200, gain: 0.18, release: 0.28, relScale: 0.90,
+    keyScale: true, percussive: true, velBright: 0.55, filterDecay: 0.65,
+  },
+
+  tri: {
+    cn: "三角波", en: "Triangle", group: "synth", legacy: true,
+    hint: "兼容旧版 ID：三角波 + 一点二次泛音，最中性",
+    oscs: [[1, 1, "triangle", 0], [2.003, 0.28, "sine", 0]],
+    attack: 0.010, decay: 0.22, hold: 0.40, cutoff: 2800, gain: 0.18, release: 0.25, relScale: 0.82,
   },
 };
 
-function timbreOf(kind){ return TIMBRES[kind] || TIMBRES.tri; }
-function setTimbre(kind){ AUDIO_TIMBRE = TIMBRES[kind] ? kind : "tri"; }
+function timbreOf(kind){ return TIMBRES[kind] || TIMBRES.grand; }
+function setTimbre(kind){
+  AUDIO_TIMBRE = TIMBRES[kind] ? kind : "grand";
+  if(AUDIO_CTX && typeof SoundBankEngine !== "undefined" && SoundBankEngine && SoundBankEngine.hasSample(AUDIO_TIMBRE)){
+    SoundBankEngine.ensureLoaded(AUDIO_CTX, AUDIO_TIMBRE);
+  }
+}
 function getTimbre(){ return AUDIO_TIMBRE; }
 function timbreName(kind){ return timbreOf(kind).cn; }
+
+function targetMasterGain(){
+  if(MASTER_MUTED || MASTER_VOLUME_PCT <= 0) return 0;
+  return (MASTER_VOLUME_PCT / 100) * MASTER_BASE_GAIN;
+}
+
+function applyMasterGain(){
+  if(!AUDIO_MASTER) return;
+  const val = targetMasterGain();
+  const now = AUDIO_CTX ? AUDIO_CTX.currentTime : 0;
+  try{
+    if(typeof AUDIO_MASTER.gain.setTargetAtTime === "function"){
+      AUDIO_MASTER.gain.setTargetAtTime(val, now, 0.015);
+    } else if(typeof AUDIO_MASTER.gain.setValueAtTime === "function"){
+      AUDIO_MASTER.gain.setValueAtTime(val, now);
+    } else {
+      AUDIO_MASTER.gain.value = val;
+    }
+  }catch(_){
+    AUDIO_MASTER.gain.value = val;
+  }
+}
+
+function setMasterVolume(pct){
+  const n = Number(pct);
+  if(isFinite(n)){
+    MASTER_VOLUME_PCT = Math.round(Math.max(MASTER_VOL_MIN, Math.min(MASTER_VOL_MAX, n)));
+    applyMasterGain();
+  }
+  return MASTER_VOLUME_PCT;
+}
+
+function getMasterVolume(){ return MASTER_VOLUME_PCT; }
+
+function setMuted(muted){
+  MASTER_MUTED = !!muted;
+  applyMasterGain();
+  return MASTER_MUTED;
+}
+
+function isMuted(){ return MASTER_MUTED; }
 
 function setEnvAttack(ms){
   const n = Number(ms);
@@ -365,14 +475,142 @@ function freqFor(midi, a4, tonicPc){
   return AUDIO_TUNING === "just" ? justFreq(midi, root, a4) : freqOf(midi, a4);
 }
 
+// 按 AudioContext 缓存 PeriodicWave（基于 10a-wavetables.js，无外部依赖）
+function getPeriodicWave(ctx, name){
+  if(!ctx || typeof ctx.createPeriodicWave !== "function") return null;
+  if(typeof WAVETABLES === "undefined" || !WAVETABLES || !WAVETABLES[name]) return null;
+  let map = PERIODIC_WAVE_CACHE ? PERIODIC_WAVE_CACHE.get(ctx) : null;
+  if(PERIODIC_WAVE_CACHE && !map){
+    map = new Map();
+    PERIODIC_WAVE_CACHE.set(ctx, map);
+  }
+  if(map && map.has(name)) return map.get(name);
+  try{
+    const wt = WAVETABLES[name];
+    const real = new Float32Array(wt.real);
+    const imag = new Float32Array(wt.imag);
+    const wave = ctx.createPeriodicWave(real, imag, { disableNormalization: false });
+    if(map) map.set(name, wave);
+    return wave;
+  }catch(_){
+    return null;
+  }
+}
+
+function applyOscWaveform(ctx, osc, typeSpec){
+  if(typeof typeSpec === "string" && typeSpec.indexOf("wt:") === 0){
+    const name = typeSpec.slice(3);
+    const wave = getPeriodicWave(ctx, name);
+    if(wave && typeof osc.setPeriodicWave === "function"){
+      osc.setPeriodicWave(wave);
+      return;
+    }
+    osc.type = (name === "wurlitzer" || name === "dyna_ep") ? "triangle" : "sawtooth";
+    return;
+  }
+  osc.type = typeSpec || "sine";
+}
+
+// 原生双延迟线 Juno-60 立体声 BBD 合唱总线（无 DelayNode 时优雅跳过）
+function createJunoChorus(ctx, dest){
+  if(!ctx || typeof ctx.createDelay !== "function") return null;
+  try{
+    const input = ctx.createGain();
+    input.gain.value = 1.0;
+    const out = ctx.createGain();
+    out.gain.value = 0.55;
+    out.connect(dest);
+
+    const dL = ctx.createDelay(0.05);
+    const dR = ctx.createDelay(0.05);
+    dL.delayTime.value = 0.011;
+    dR.delayTime.value = 0.014;
+
+    const lfoL = ctx.createOscillator();
+    const lfoR = ctx.createOscillator();
+    lfoL.type = "sine";
+    lfoR.type = "triangle";
+    lfoL.frequency.value = 0.55;
+    lfoR.frequency.value = 0.73;
+
+    const depthL = ctx.createGain();
+    const depthR = ctx.createGain();
+    depthL.gain.value = 0.0026;
+    depthR.gain.value = -0.0028;
+
+    lfoL.connect(depthL); depthL.connect(dL.delayTime);
+    lfoR.connect(depthR); depthR.connect(dR.delayTime);
+    input.connect(dL);
+    input.connect(dR);
+
+    const nodes = [input, out, dL, dR, lfoL, lfoR, depthL, depthR];
+    if(typeof ctx.createStereoPanner === "function"){
+      const panL = ctx.createStereoPanner();
+      const panR = ctx.createStereoPanner();
+      panL.pan.value = -0.78;
+      panR.pan.value = 0.78;
+      dL.connect(panL); panL.connect(out);
+      dR.connect(panR); panR.connect(out);
+      nodes.push(panL, panR);
+    } else {
+      dL.connect(out);
+      dR.connect(out);
+    }
+
+    const now = ctx.currentTime;
+    lfoL.start(now);
+    lfoR.start(now);
+    return { input: input, out: out, lfos: [lfoL, lfoR], nodes: nodes };
+  }catch(_){
+    return null;
+  }
+}
+
+// 纯函数：C2 二阶连续平滑软限幅曲线（奇数点数保证中心严格 0，|x|<=kneeStart 100% 线性，渐近天花板 < ceiling）
+function buildSoftLimiterCurve(samples, headScale, kneeStart, ceiling){
+  let n = Math.round(Number(samples));
+  if(!isFinite(n) || n < 3) n = SOFT_LIMITER_SAMPLES;
+  if(n % 2 === 0) n += 1;
+  const scale = (isFinite(Number(headScale)) && Number(headScale) > 0) ? Number(headScale) : SOFT_LIMITER_HEAD_SCALE;
+  const knee = (isFinite(Number(kneeStart)) && Number(kneeStart) > 0 && Number(kneeStart) < 1) ? Number(kneeStart) : SOFT_LIMITER_KNEE_START;
+  const ceil = (isFinite(Number(ceiling)) && Number(ceiling) > knee && Number(ceiling) < 1) ? Number(ceiling) : SOFT_LIMITER_CEILING;
+  const h = ceil - knee;
+  const curve = new Float32Array(n);
+  const mid = (n - 1) / 2;
+  for(let i = 0; i < n; i++){
+    if(i === mid){
+      curve[i] = 0;
+      continue;
+    }
+    const s = (2 * i) / (n - 1) - 1;
+    const x = s * scale;
+    const ax = Math.abs(x);
+    if(ax <= knee){
+      curve[i] = x;
+    } else {
+      const u = ax - knee;
+      curve[i] = (x < 0 ? -1 : 1) * (knee + h * Math.tanh(u / h));
+    }
+  }
+  return curve;
+}
+
 function audio(deferResume){
   if(AUDIO_CTX && AUDIO_CTX.state === "closed"){
+    if(AUDIO_CHORUS && AUDIO_CHORUS.lfos){
+      AUDIO_CHORUS.lfos.forEach(o => { try{ o.stop(); }catch(_){} });
+      AUDIO_CHORUS.nodes.forEach(n => { try{ n.disconnect(); }catch(_){} });
+    }
     AUDIO_CTX = null;
     AUDIO_MASTER = null;
+    AUDIO_GLUE = null;
     AUDIO_COMP = null;
+    AUDIO_LIMITER_PRE = null;
+    AUDIO_LIMITER_SHAPER = null;
     AUDIO_CONVOLVER = null;
     AUDIO_DRY = null;
     AUDIO_WET = null;
+    AUDIO_CHORUS = null;
     AUDIO_NOISE_BUF = null;
     VOICES = [];
     LIVE_ACTIVE.clear();
@@ -386,24 +624,73 @@ function audio(deferResume){
     try{
       AUDIO_CTX = new AC();
       AUDIO_MASTER = AUDIO_CTX.createGain();
-      AUDIO_MASTER.gain.value = 0.85;
+      AUDIO_MASTER.gain.value = targetMasterGain();
+
+      // 三级平滑宽 Knee 母带级 Limiter：dry/wet -> Stage 1 (Glue) -> Stage 2 (Brickwall) -> Stage 3 (4x C2 Soft Shaper) -> destination
+      AUDIO_GLUE = null;
+      AUDIO_COMP = null;
+      AUDIO_LIMITER_PRE = null;
+      AUDIO_LIMITER_SHAPER = null;
+
       let masterOut = AUDIO_CTX.destination;
-      if(typeof AUDIO_CTX.createDynamicsCompressor === "function"){
+      const hasComp = typeof AUDIO_CTX.createDynamicsCompressor === "function";
+      const hasShaper = typeof AUDIO_CTX.createWaveShaper === "function";
+
+      if(hasComp){
+        // Stage 1：宽 Knee 温和总线压缩（大力度多音和弦平滑收敛，保留击弦清晰度）
+        AUDIO_GLUE = AUDIO_CTX.createDynamicsCompressor();
+        AUDIO_GLUE.threshold.value = -14;
+        AUDIO_GLUE.knee.value = 24;
+        AUDIO_GLUE.ratio.value = 3.5;
+        AUDIO_GLUE.attack.value = 0.012;
+        AUDIO_GLUE.release.value = 0.24;
+
+        // Stage 2：柔 Knee 砖墙 Limiter 兜底
         AUDIO_COMP = AUDIO_CTX.createDynamicsCompressor();
-        AUDIO_COMP.threshold.value = -6;
-        AUDIO_COMP.knee.value = 12;
-        AUDIO_COMP.ratio.value = 4;
+        AUDIO_COMP.threshold.value = -2.5;
+        AUDIO_COMP.knee.value = 10;
+        AUDIO_COMP.ratio.value = 20;
         AUDIO_COMP.attack.value = 0.003;
-        AUDIO_COMP.release.value = 0.15;
-        AUDIO_COMP.connect(AUDIO_CTX.destination);
-        masterOut = AUDIO_COMP;
-      } else {
-        AUDIO_COMP = null;
+        AUDIO_COMP.release.value = 0.18;
+
+        AUDIO_GLUE.connect(AUDIO_COMP);
+        masterOut = AUDIO_GLUE;
       }
-      // 立体声卷积房间混响：湿干并行总线；无 ConvolverNode 环境优雅直连
+
+      // 立体声卷积房间混响：湿干并行总线汇入 masterOut；无 ConvolverNode 环境优雅直连
       AUDIO_CONVOLVER = null;
       AUDIO_DRY = null;
       AUDIO_WET = null;
+      const buildStage3 = () => {
+        if(!hasShaper) return AUDIO_CTX.destination;
+        try{
+          const pre = AUDIO_CTX.createGain();
+          pre.gain.value = 1 / SOFT_LIMITER_HEAD_SCALE; // 0.25（适配 ±4.0 输入不触发硬截断）
+          const shaper = AUDIO_CTX.createWaveShaper();
+          shaper.curve = buildSoftLimiterCurve(
+            SOFT_LIMITER_SAMPLES,
+            SOFT_LIMITER_HEAD_SCALE,
+            SOFT_LIMITER_KNEE_START,
+            SOFT_LIMITER_CEILING
+          );
+          shaper.oversample = "4x";
+          pre.connect(shaper);
+          shaper.connect(AUDIO_CTX.destination);
+          AUDIO_LIMITER_PRE = pre;
+          AUDIO_LIMITER_SHAPER = shaper;
+          return pre;
+        }catch(_){
+          AUDIO_LIMITER_PRE = null;
+          AUDIO_LIMITER_SHAPER = null;
+          return AUDIO_CTX.destination;
+        }
+      };
+
+      // 无 Compressor 但有 WaveShaper 时，先建 Stage 3 作为干湿汇入终点
+      if(!hasComp && hasShaper){
+        masterOut = buildStage3();
+      }
+
       if(typeof AUDIO_CTX.createConvolver === "function" && typeof AUDIO_CTX.createBuffer === "function"){
         try{
           const conv = AUDIO_CTX.createConvolver();
@@ -428,13 +715,28 @@ function audio(deferResume){
       } else {
         AUDIO_MASTER.connect(masterOut);
       }
+
+      if(AUDIO_COMP){
+        AUDIO_COMP.connect(buildStage3());
+      }
+
+      // Juno-60 立体声 BBD 合唱总线（输出汇入 AUDIO_MASTER，受总音量/静音、混响与三级 Limiter 统一保护）
+      AUDIO_CHORUS = createJunoChorus(AUDIO_CTX, AUDIO_MASTER);
+      // 异步预热当前采样音色，绝不阻塞首音
+      if(typeof SoundBankEngine !== "undefined" && SoundBankEngine && SoundBankEngine.hasSample(AUDIO_TIMBRE)){
+        SoundBankEngine.ensureLoaded(AUDIO_CTX, AUDIO_TIMBRE);
+      }
     }catch(e){
       AUDIO_CTX = null;
       AUDIO_MASTER = null;
+      AUDIO_GLUE = null;
       AUDIO_COMP = null;
+      AUDIO_LIMITER_PRE = null;
+      AUDIO_LIMITER_SHAPER = null;
       AUDIO_CONVOLVER = null;
       AUDIO_DRY = null;
       AUDIO_WET = null;
+      AUDIO_CHORUS = null;
       AUDIO_NOISE_BUF = null;
       return null;
     }
@@ -616,10 +918,11 @@ function stopVoices(fade){
   for(const v of list) stopOneVoice(v, now, f);
 }
 
-// 计算音色低通截止频率（带力度亮度映射与可选滤波器衰减扫频）
+// 计算音色低通截止频率（带力度亮度映射、可选共振 Q 与滤波器衰减扫频）
 function setupVoiceFilter(ctx, T, f, safeVel, t, k){
   const filt = ctx.createBiquadFilter();
   filt.type = "lowpass";
+  if(T.filterQ && filt.Q) filt.Q.value = T.filterQ;
   const baseCut = T.cutoff + f * 0.8;
   const velFactor = T.velBright
     ? (0.38 + 0.62 * Math.pow(Math.min(1, safeVel), 0.85)) * (1 + T.velBright * Math.max(0, safeVel - 0.5))
@@ -632,6 +935,47 @@ function setupVoiceFilter(ctx, T, f, safeVel, t, k){
     filt.frequency.exponentialRampToValueAtTime(endCut, t + Math.max(0.08, T.filterDecay * k));
   }
   return filt;
+}
+
+// 2-op FM 晶体泛音调制（用于 fm_ep：调制器注入载波 frequency 并随包络衰减）
+function attachFmModulator(ctx, T, f, carrierOsc, t, safeVel, k, stopAt){
+  if(!T.fm || !carrierOsc || !carrierOsc.frequency) return null;
+  try{
+    const mod = ctx.createOscillator();
+    mod.type = "sine";
+    const nyquist = ctx.sampleRate ? ctx.sampleRate * 0.45 : 18000;
+    mod.frequency.value = Math.min(nyquist, f * (T.fm.ratio || 7));
+    const mg = ctx.createGain();
+    const depth = Math.max(1, f * (T.fm.depthRatio || 2.0) * Math.max(0.25, safeVel));
+    const now = ctx.currentTime;
+    const dec = Math.max(0.05, (T.fm.decay || 0.26) * k);
+    mg.gain.value = 0;
+    mg.gain.setValueAtTime(0, now);
+    if(t > now) mg.gain.setValueAtTime(0, t);
+    mg.gain.linearRampToValueAtTime(depth, t + 0.005);
+    mg.gain.exponentialRampToValueAtTime(0.001, t + 0.005 + dec);
+    mg.gain.linearRampToValueAtTime(0, t + 0.020 + dec);
+    mod.connect(mg);
+    mg.connect(carrierOsc.frequency);
+    mod.start(t);
+    if(stopAt !== undefined && isFinite(stopAt)) mod.stop(stopAt);
+    return { sources: [mod], nodes: [mod, mg] };
+  }catch(_){
+    return null;
+  }
+}
+
+function attachChorusSend(ctx, T, voiceGain){
+  if(!T.chorus || !AUDIO_CHORUS || !AUDIO_CHORUS.input || !voiceGain) return null;
+  try{
+    const cs = ctx.createGain();
+    cs.gain.value = T.chorus;
+    voiceGain.connect(cs);
+    cs.connect(AUDIO_CHORUS.input);
+    return cs;
+  }catch(_){
+    return null;
+  }
 }
 
 // 可选击弦/拨弦瞬态噪声（grand / harpsi）：严格从 0 起步并柔和带通，慢起音时自动衰减，杜绝瞬态爆点
@@ -677,6 +1021,12 @@ function attachHammerTransient(ctx, T, f, t, safeVel, pScale, destNode, attSec){
 }
 
 function applyBendToOsc(o, semitones, now){
+  if(o._baseRate && o.playbackRate){
+    const nextRate = Math.max(0.125, Math.min(8, o._baseRate * Math.pow(2, semitones / 12)));
+    if(typeof o.playbackRate.setValueAtTime === "function") o.playbackRate.setValueAtTime(nextRate, now);
+    o.playbackRate.value = nextRate;
+    return;
+  }
   const cents = semitones * 100;
   if(o.detune && typeof o.detune.setValueAtTime === "function"){
     o.detune.setValueAtTime(cents, now);
@@ -690,8 +1040,38 @@ function applyBendToOsc(o, semitones, now){
   }
 }
 
-/* 单个排程音：按当前音色叠分音 -> 力度低通 -> 完整 ADSR 包络（含延音段与 release）。
-   keyScale 的音色（三角钢、钢琴、电钢、羽管键琴）在高音区收得快一点，听上去才像真的琴。 */
+function enforceScheduledPolyLimit(t, now){
+  pruneVoices();
+  // 硬复音上限（32 声）：仅统计在目标时刻 t 同时发声的声部，
+  // 绝不把长进行队列（如 48 音半音阶 / 56 音进行台）里不同时段的未来音符提前窃取静音
+  const overlap = VOICES.filter(v => !v.cleaned && v.start <= t + 0.001 && v.end > t);
+  const liveCount = LIVE_ACTIVE.size + LIVE_RELEASING.length;
+  while(overlap.length + liveCount >= MAX_VOICES && overlap.length > 0){
+    let victimIdx = 0;
+    for(let i = 1; i < overlap.length; i++){
+      if(overlap[i].end < overlap[victimIdx].end) victimIdx = i;
+    }
+    const victim = overlap.splice(victimIdx, 1)[0];
+    const vi = VOICES.indexOf(victim);
+    if(vi >= 0) VOICES.splice(vi, 1);
+    stopOneVoice(victim, now, STOP_MIN_FADE);
+  }
+}
+
+function forwardScheduledMidi(midi, safeVel, t, now, len){
+  if(!midiOutputActive()) return;
+  const delayMs = Math.max(0, (t - now) * 1000);
+  const durMs = Math.max(50, len * 1000);
+  const perfNow = (typeof performance !== "undefined" && typeof performance.now === "function")
+    ? performance.now() : null;
+  const onTs = (perfNow !== null && delayMs > 5) ? (perfNow + delayMs) : undefined;
+  const offTs = (perfNow !== null) ? (perfNow + delayMs + durMs) : undefined;
+  forwardMidiNoteOn(midi, safeVel, 0, onTs);
+  forwardMidiNoteOff(midi, 0, offTs);
+}
+
+/* 单个排程音：真采样优先（SoundBankEngine 就绪即发真实 FluidR3_GM 多键区采样），
+   未就绪或合成器音色无缝走 PeriodicWave 波表 / 2-op FM / Juno 立体声合唱引擎。 */
 function toneAt(midi, when, dur, vel, a4, tonicPc, t0, polyScale){
   const ctx = audio();
   if(!ctx || !AUDIO_MASTER) return null;
@@ -706,6 +1086,37 @@ function toneAt(midi, when, dur, vel, a4, tonicPc, t0, polyScale){
   const f = freqFor(midi, a4, tonicPc);
   const nyquist = ctx.sampleRate ? ctx.sampleRate * 0.48 : 20000;
   const k = T.keyScale ? Math.max(0.35, Math.min(1.6, 440 / f)) : 1;
+  const pScale = (polyScale !== undefined && isFinite(polyScale) && polyScale > 0) ? polyScale : 1;
+  const len = Math.max(0.14, safeDur);
+  const chordMicroSpread = pScale < 0.99 ? (((Math.abs(Math.round(midi)) * 5) % 7) * 0.0002) : 0;
+  const rawAtt = effectiveAttackSec(T) + chordMicroSpread;
+  const att = Math.max(0.005, Math.min(rawAtt, len * 0.85));
+  const rel = effectiveReleaseSec(T);
+
+  // 真采样路径（FluidR3_GM 多键区）：未就绪时优雅返回 false 并无缝回退波表引擎
+  if(typeof SoundBankEngine !== "undefined" && SoundBankEngine && SoundBankEngine.hasSample(AUDIO_TIMBRE)){
+    const sv = SoundBankEngine.playSampleTone(ctx, AUDIO_MASTER, {
+      timbre: AUDIO_TIMBRE,
+      midi: midi,
+      freq: f,
+      start: t,
+      dur: len,
+      vel: safeVel,
+      polyScale: pScale,
+      attackSec: att,
+      releaseSec: rel,
+      pitchBend: 0,
+    });
+    if(sv){
+      const cs = attachChorusSend(ctx, T, sv.g);
+      if(cs) sv.extraNodes = (sv.extraNodes || []).concat([cs]);
+      enforceScheduledPolyLimit(t, now);
+      if(sv.oscs[0]) sv.oscs[0].onended = () => cleanupVoice(sv);
+      VOICES.push(sv);
+      forwardScheduledMidi(midi, safeVel, t, now, len);
+      return sv;
+    }
+  }
 
   const filt = setupVoiceFilter(ctx, T, f, safeVel, t, k);
   const g = ctx.createGain();
@@ -715,11 +1126,12 @@ function toneAt(midi, when, dur, vel, a4, tonicPc, t0, polyScale){
   filt.connect(g); g.connect(AUDIO_MASTER);
 
   const oscs = [], ogs = [];
-  for(const [mult, amp, type] of T.oscs){
-    const fr = f * mult;
+  for(const spec of T.oscs){
+    const mult = spec[0], amp = spec[1], type = spec[2], centsOff = spec[3] || 0;
+    const fr = f * mult * (centsOff ? Math.pow(2, centsOff / 1200) : 1);
     if(oscs.length > 0 && fr >= nyquist) continue;
     const o = ctx.createOscillator(), og = ctx.createGain();
-    o.type = type;
+    applyOscWaveform(ctx, o, type);
     o._baseFreq = Math.min(nyquist, fr);
     o.frequency.value = o._baseFreq;
     og.gain.value = amp;
@@ -727,21 +1139,14 @@ function toneAt(midi, when, dur, vel, a4, tonicPc, t0, polyScale){
     oscs.push(o); ogs.push(og);
   }
 
-  const pScale = (polyScale !== undefined && isFinite(polyScale) && polyScale > 0) ? polyScale : 1;
   const peak = Math.max(0.0002, T.gain * safeVel * pScale);
-  const len = Math.max(0.14, safeDur);
   const gateEnd = t + len;
-  // 和弦多音并发时按音高施加 0..1.2ms 亚毫秒级微去相柔化起音，打散同相冲击峰
-  const chordMicroSpread = pScale < 0.99 ? (((Math.abs(Math.round(midi)) * 5) % 7) * 0.0002) : 0;
-  const rawAtt = effectiveAttackSec(T) + chordMicroSpread;
-  const att = Math.max(0.005, Math.min(rawAtt, len * 0.85));
   const attEnd = t + att;
   const sustainEnd = Math.max(attEnd + 0.005, gateEnd);
   const dec = Math.min(T.decay * k, Math.max(0.01, sustainEnd - attEnd));
   const decayEnd = Math.min(attEnd + dec, sustainEnd);
   const holdVal = Math.max(0.0002, peak * T.hold);
   // 自然乐器 Release 延伸在 gateEnd (t + dur) 之后，再经 15ms 严格归零至 0.0 并留 28ms 保护后才停振
-  const rel = effectiveReleaseSec(T);
   const relEnd = sustainEnd + rel;
   const zeroEnd = relEnd + ZERO_TAIL_SEC;
   const stopAt = zeroEnd + STOP_GUARD_SEC;
@@ -759,23 +1164,22 @@ function toneAt(midi, when, dur, vel, a4, tonicPc, t0, polyScale){
   g.gain.exponentialRampToValueAtTime(0.0001, relEnd);
   g.gain.linearRampToValueAtTime(0, zeroEnd);
 
+  const extraSources = [];
+  const extraNodes = [];
   const transient = attachHammerTransient(ctx, T, f, t, safeVel, pScale, AUDIO_MASTER, att);
-
-  pruneVoices();
-  // 硬复音上限（32 声）：仅统计在目标时刻 t 同时发声的声部，
-  // 绝不把长进行队列（如 48 音半音阶 / 56 音进行台）里不同时段的未来音符提前窃取静音
-  const overlap = VOICES.filter(v => !v.cleaned && v.start <= t + 0.001 && v.end > t);
-  const liveCount = LIVE_ACTIVE.size + LIVE_RELEASING.length;
-  while(overlap.length + liveCount >= MAX_VOICES && overlap.length > 0){
-    let victimIdx = 0;
-    for(let i = 1; i < overlap.length; i++){
-      if(overlap[i].end < overlap[victimIdx].end) victimIdx = i;
-    }
-    const victim = overlap.splice(victimIdx, 1)[0];
-    const vi = VOICES.indexOf(victim);
-    if(vi >= 0) VOICES.splice(vi, 1);
-    stopOneVoice(victim, now, STOP_MIN_FADE);
+  if(transient){
+    extraSources.push.apply(extraSources, transient.sources);
+    extraNodes.push.apply(extraNodes, transient.nodes);
   }
+  const fm = attachFmModulator(ctx, T, f, oscs[0], t, safeVel, k, stopAt);
+  if(fm){
+    extraSources.push.apply(extraSources, fm.sources);
+    extraNodes.push.apply(extraNodes, fm.nodes);
+  }
+  const cs = attachChorusSend(ctx, T, g);
+  if(cs) extraNodes.push(cs);
+
+  enforceScheduledPolyLimit(t, now);
 
   const voice = {
     midi: midi,
@@ -783,8 +1187,8 @@ function toneAt(midi, when, dur, vel, a4, tonicPc, t0, polyScale){
     oscs: oscs,
     ogs: ogs,
     filt: filt,
-    extraSources: transient ? transient.sources : null,
-    extraNodes: transient ? transient.nodes : null,
+    extraSources: extraSources.length ? extraSources : null,
+    extraNodes: extraNodes.length ? extraNodes : null,
     start: t,
     gateEnd: gateEnd,
     relEnd: relEnd,
@@ -803,18 +1207,7 @@ function toneAt(midi, when, dur, vel, a4, tonicPc, t0, polyScale){
   });
   VOICES.push(voice);
 
-  // WebMIDI 输出联动（仅在用户已选输出端口时转发）
-  if(midiOutputActive()){
-    const delayMs = Math.max(0, (t - now) * 1000);
-    const durMs = Math.max(50, len * 1000);
-    const perfNow = (typeof performance !== "undefined" && typeof performance.now === "function")
-      ? performance.now() : null;
-    const onTs = (perfNow !== null && delayMs > 5) ? (perfNow + delayMs) : undefined;
-    const offTs = (perfNow !== null) ? (perfNow + delayMs + durMs) : undefined;
-    forwardMidiNoteOn(midi, safeVel, 0, onTs);
-    forwardMidiNoteOff(midi, 0, offTs);
-  }
-
+  forwardScheduledMidi(midi, safeVel, t, now, len);
   return voice;
 }
 
@@ -896,6 +1289,33 @@ function liveNoteOn(midi, velocity, opts){
   const f = freqFor(m, opts.a4, opts.tonicPc);
   const nyquist = ctx.sampleRate ? ctx.sampleRate * 0.48 : 20000;
   const k = T.keyScale ? Math.max(0.35, Math.min(1.6, 440 / f)) : 1;
+  // 根据当前实时复音数做温和动态缩放，防止多指满按削波
+  const livePoly = Math.max(1, LIVE_ACTIVE.size + 1);
+  const pScale = 1 / Math.pow(livePoly, 0.25);
+  const att = effectiveAttackSec(T);
+  const rel = effectiveReleaseSec(T);
+
+  // 真采样实时路径（支持 loopStart/loopEnd 延音与实时弯音）
+  if(typeof SoundBankEngine !== "undefined" && SoundBankEngine && SoundBankEngine.hasSample(timbreKey)){
+    const sv = SoundBankEngine.playSampleLive(ctx, AUDIO_MASTER, {
+      timbre: timbreKey,
+      midi: m,
+      freq: f,
+      start: t,
+      vel: normVel,
+      polyScale: pScale,
+      attackSec: att,
+      releaseSec: rel,
+      pitchBend: PITCH_BEND_SEMITONES,
+    });
+    if(sv){
+      const cs = attachChorusSend(ctx, T, sv.g);
+      if(cs) sv.extraNodes = (sv.extraNodes || []).concat([cs]);
+      if(sv.oscs[0]) sv.oscs[0].onended = () => cleanupLiveVoice(sv);
+      LIVE_ACTIVE.set(m, sv);
+      return sv;
+    }
+  }
 
   const filt = setupVoiceFilter(ctx, T, f, normVel, t, k);
   const g = ctx.createGain();
@@ -905,11 +1325,12 @@ function liveNoteOn(midi, velocity, opts){
   filt.connect(g); g.connect(AUDIO_MASTER);
 
   const oscs = [], ogs = [];
-  for(const [mult, amp, type] of T.oscs){
-    const fr = f * mult;
+  for(const spec of T.oscs){
+    const mult = spec[0], amp = spec[1], type = spec[2], centsOff = spec[3] || 0;
+    const fr = f * mult * (centsOff ? Math.pow(2, centsOff / 1200) : 1);
     if(oscs.length > 0 && fr >= nyquist) continue;
     const o = ctx.createOscillator(), og = ctx.createGain();
-    o.type = type;
+    applyOscWaveform(ctx, o, type);
     o._baseFreq = Math.min(nyquist, fr);
     o.frequency.value = o._baseFreq;
     if(PITCH_BEND_SEMITONES !== 0) applyBendToOsc(o, PITCH_BEND_SEMITONES, t);
@@ -918,11 +1339,7 @@ function liveNoteOn(midi, velocity, opts){
     oscs.push(o); ogs.push(og);
   }
 
-  // 根据当前实时复音数做温和动态缩放，防止多指满按削波
-  const livePoly = Math.max(1, LIVE_ACTIVE.size + 1);
-  const pScale = 1 / Math.pow(livePoly, 0.25);
   const peak = Math.max(0.0002, T.gain * normVel * pScale);
-  const att = effectiveAttackSec(T);
   const dec = Math.max(0.02, T.decay * k);
   const holdVal = Math.max(0.0002, peak * T.hold);
 
@@ -934,19 +1351,32 @@ function liveNoteOn(midi, velocity, opts){
     g.gain.exponentialRampToValueAtTime(tailFloor, t + att + dec + 6.5 * k);
   }
 
+  const extraSources = [];
+  const extraNodes = [];
   const transient = attachHammerTransient(ctx, T, f, t, normVel, pScale, AUDIO_MASTER, att);
+  if(transient){
+    extraSources.push.apply(extraSources, transient.sources);
+    extraNodes.push.apply(extraNodes, transient.nodes);
+  }
+  const fm = attachFmModulator(ctx, T, f, oscs[0], t, normVel, k);
+  if(fm){
+    extraSources.push.apply(extraSources, fm.sources);
+    extraNodes.push.apply(extraNodes, fm.nodes);
+  }
+  const cs = attachChorusSend(ctx, T, g);
+  if(cs) extraNodes.push(cs);
 
   const voice = {
     midi: m,
     timbreKey: timbreKey,
-    release: effectiveReleaseSec(T),
+    release: rel,
     velocity: normVel,
     g: g,
     oscs: oscs,
     ogs: ogs,
     filt: filt,
-    extraSources: transient ? transient.sources : null,
-    extraNodes: transient ? transient.nodes : null,
+    extraSources: extraSources.length ? extraSources : null,
+    extraNodes: extraNodes.length ? extraNodes : null,
     start: t,
     held: true,
     sustained: false,
@@ -1151,10 +1581,9 @@ function playMetronomeClick(time, accent){
   g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
   g.gain.linearRampToValueAtTime(0, zeroEnd);
 
-  // 干声直达：有干湿总线时走干路保持木鱼清脆，否则走主总线
-  const dest = AUDIO_DRY || AUDIO_MASTER;
+  // 汇入 AUDIO_MASTER 统一受全局主音量与静音控制
   osc.connect(g);
-  g.connect(dest);
+  g.connect(AUDIO_MASTER);
 
   osc.onended = function(){
     try{ osc.disconnect(); }catch(_){}
