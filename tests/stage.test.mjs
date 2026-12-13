@@ -6,7 +6,7 @@
 // 跑法：node --test tests/stage.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -21,15 +21,18 @@ globalThis.localStorage = {
   clear(){ this.d = {}; },
 };
 
-const FILES = [
+const BASE_FILES = [
   "00-core-pitch.js",
   "01-core-scales.js",
   "02-core-chords.js",
   "03-core-theory.js",
+  "03b-core-harmony-func.js",
   "06b-ui-icons.js",
   "11-webmidi-bridge.js",
   "47b-ui-piano-stage.js",
 ];
+const FILES = BASE_FILES.filter(f => existsSync(join(jsDir, f)));
+const HAS_REAL_HARMONY_FUNC = existsSync(join(jsDir, "03b-core-harmony-func.js"));
 
 function createStageHarness(opts){
   opts = opts || {};
@@ -78,6 +81,9 @@ function createStageHarness(opts){
           if(this.id === "ptqKeyboard" && sel === "[data-midi]"){
             return this._parsedKeys || [];
           }
+          if(this._children && this._children[sel]){
+            return this._children[sel];
+          }
           return [];
         },
         _listeners: listeners,
@@ -87,6 +93,13 @@ function createStageHarness(opts){
       if(!__els.has(id)) __els.set(id, __makeEl(id));
       return __els.get(id);
     }
+    // 预置分段按钮子项，支持点击切换大/小调与 TSD/级数
+    const __fmMajor = __makeEl("fm-major", { dataset: { mode: "major" } });
+    const __fmMinor = __makeEl("fm-minor", { dataset: { mode: "minor" } });
+    __els.set("ptqFuncMode", __makeEl("ptqFuncMode", { _children: { "[data-mode]": [__fmMajor, __fmMinor] } }));
+    const __fnTsd = __makeEl("fn-tsd", { dataset: { notation: "tsd" } });
+    const __fnRoman = __makeEl("fn-roman", { dataset: { notation: "roman" } });
+    __els.set("ptqFuncNotation", __makeEl("ptqFuncNotation", { _children: { "[data-notation]": [__fnTsd, __fnRoman] } }));
     // 拦截 #ptqKeyboard.innerHTML，把每个带 data-midi 的键解析为可查类名的元素桩
     const __kb = __makeEl("ptqKeyboard");
     let __kbHtml = "";
@@ -147,7 +160,11 @@ function createStageHarness(opts){
       },
     };
     const uiRegister = () => {};
-    const state = { a4: 440, timbre: "grand", stageSpan: 61, stageGuide: true, stageKeys: true, stagePinned: false, volume: 100, attackMs: 15, releaseMs: 320 };
+    const state = {
+      a4: 440, timbre: "grand", stageSpan: 61, stageGuide: true, stageKeys: true, stagePinned: false,
+      volume: 100, attackMs: 15, releaseMs: 320,
+      chordShowSymbol: true, chordShowFunc: true, funcKeyMode: "major", funcNotation: "tsd", trailMinNotes: 1,
+    };
     const __storeLog = [];
     const store = {
       set(k, v){ state[k] = v; __storeLog.push({k, v}); return v; },
@@ -189,17 +206,74 @@ function createStageHarness(opts){
       __drawGrandCalls.push({tre, bas, opts});
       return { W: 420.4, H: 180.2, markup: '<g class="mock-grand" data-cols="' + tre.length + '"></g>' };
     };
+    ${!HAS_REAL_HARMONY_FUNC ? `
+    function analyzeChordFunction(chordOrMidis, tonicPc, o){
+      o = o || {};
+      const keyMode = o.keyMode === "minor" ? "minor" : "major";
+      const notation = o.notation === "roman" ? "roman" : "tsd";
+      const isObj = chordOrMidis && typeof chordOrMidis === "object" && !Array.isArray(chordOrMidis);
+      const rootPc = isObj && isFinite(chordOrMidis.rootPc) ? ((chordOrMidis.rootPc % 12) + 12) % 12 : null;
+      if(rootPc === null) return null;
+      const rel = ((rootPc - (tonicPc || 0)) % 12 + 12) % 12;
+      const isMinorKey = keyMode === "minor";
+      const prim = rel === 0
+        ? {
+            tsd: isMinorKey ? "t" : "T", tsdHtml: isMinorKey ? "t" : "T",
+            roman: isMinorKey ? "i" : "I", romanHtml: isMinorKey ? "i" : "I",
+            group: "T", cnName: isMinorKey ? "小主和弦" : "大主和弦", resolveHint: "稳定中心",
+          }
+        : {
+            tsd: "D", tsdHtml: "D", roman: "V", romanHtml: "V",
+            group: "D", cnName: "属和弦", resolveHint: "倾向主和弦",
+          };
+      prim.display = notation === "roman" ? prim.roman : prim.tsd;
+      prim.displayHtml = notation === "roman" ? prim.romanHtml : prim.tsdHtml;
+      const sec = {
+        tsd: "K6/4", tsdHtml: "K<sup>6</sup><sub>4</sub>",
+        roman: "I6/4", romanHtml: "I<sup>6</sup><sub>4</sub>",
+        display: notation === "roman" ? "I6/4" : "K6/4",
+        displayHtml: notation === "roman" ? "I<sup>6</sup><sub>4</sub>" : "K<sup>6</sup><sub>4</sub>",
+        group: "D", cnName: "终止四六", resolveHint: "解决至属",
+      };
+      return { tonicPc: tonicPc || 0, keyMode, notation, keyLabel: "", primary: prim, secondary: [sec], all: [prim, sec] };
+    }
+    function formatHarmonyFuncShort(res, notation){
+      if(!res || !res.primary) return "";
+      return notation === "roman" ? res.primary.roman : res.primary.tsd;
+    }
+    ` : ""}
+    const __behaviorLog = [];
   `;
   const code = shim
     + FILES.map(f => readFileSync(join(jsDir, f), "utf8")).join("\n")
+    + (opts.spyBehavior ? `
+    const __origSpell = spellChordCollection;
+    spellChordCollection = function(midis, o){
+      if(o && o.behavior) __behaviorLog.push({
+        onsetSize: o.behavior.onsetMap ? o.behavior.onsetMap.size : 0,
+        prevRootPc: o.behavior.prevRootPc,
+        prevBassPc: o.behavior.prevBassPc,
+        sustainedSize: o.behavior.sustainedMidis ? o.behavior.sustainedMidis.size : 0,
+      });
+      const res = __origSpell(midis, o);
+      if(res && res.id && (!Array.isArray(res.id.alternates) || !res.id.alternates.length)){
+        res.id = Object.assign({}, res.id, {
+          alternates: [{ symbol: "Gm11/C", rootPc: 7, bassPc: 0, quality: "m11", degrees: "v11", inversion: "", label: "Gm11/C · 小十一斜杠" }],
+        });
+      }
+      return res;
+    };
+    ` : "")
     + `\nreturn {
       stage, buildStagePianoLayout, velocityFromKeyY, QWERTY_NOTE_MAP, qwertyMidiForCode,
       renderPianoStage, isPianoStageActive, isStageHandlingMidi, setStagePinned, syncPinnedStageMetrics, syncPianoStageTheme,
+      syncStageFuncControls, setStageChordShowSymbol, setStageChordShowFunc, setStageFuncKeyMode, setStageFuncNotation, setStageTrailMinNotes,
+      cycleStageChordAlt, getStageChordBehavior, recordStageStaffTrail,
       stageNoteOn, stageNoteOff, setStageSustain, stageAllNotesOff, stageCaptureToDeck,
       spellStageMidi, splitStageGrandNotes, renderStageStaff, clearStageStaffTrail,
       getStageAccPref, setStageAccPref, stageStaffFixedF,
       handleStageMidiMessage, shiftStageOct, getStageActiveMidis, PTQ_TIMBRES,
-      __getEl, window, document, __audioLog, __storeLog, __liveBroadcastLog, __drawGrandCalls, state,
+      __getEl, window, document, __audioLog, __storeLog, __liveBroadcastLog, __drawGrandCalls, __behaviorLog, state,
       MODES, TONICS,
       getCaptured: () => __captured,
       getPitchBend: () => __pitchBend,
@@ -477,7 +551,7 @@ test("演奏台：常驻态 blur 与取消常驻均触发全关音，并动态�
   // 切到 scale 视图并开启常驻
   H.document.body.dataset.view = "scale";
   H.setStagePinned(true);
-  assert.equal(H.document.documentElement.style.getPropertyValue("--pinned-stage-h"), "178px", "无实测尺寸时兜底 178px");
+  assert.equal(H.document.documentElement.style.getPropertyValue("--pinned-stage-h"), "212px", "无实测尺寸时兜底 212px");
 
   // 模拟 #secStage 实测高度 184.2px -> Math.ceil = 185px
   H.__getEl("secStage").getBoundingClientRect = () => ({ height: 184.2 });
@@ -613,25 +687,27 @@ test("演奏台：统一拼写单真源 — Ab 降号系、Gm 恒为 Bb3、Tensi
   H.renderPianoStage();
   H.stage.staffFollowKey = false;
 
-  // 1) Ab ([44, 51, 56, 60]) 在无调号下 HUD、底标与谱面全部统一为 Ab 降号系（0 升号）
+  // 1) Ab ([44, 51, 56, 60]) 在无调号下 HUD 不再枚举单音名，谱面音符全部统一为 Ab 降号系（0 升号）
   H.setStageAccPref("sharp");
   for(const m of [44, 51, 56, 60]) H.stageNoteOn(m, 0.8, "kbd", {now: 100});
   assert.equal(H.__getEl("ptqChordSym").textContent, "Ab");
-  assert.ok(H.__getEl("ptqChordMeta").textContent.includes("A♭2"), "HUD 次行应为 A♭2");
+  assert.ok(!H.__getEl("ptqChordMeta").textContent.includes("A♭2"), "HUD 次行不再枚举单个音名");
   assert.ok(!H.__getEl("ptqChordMeta").textContent.includes("♯"), "Ab 和弦不应出现任何升号");
   let lastDraw = H.__drawGrandCalls[H.__drawGrandCalls.length - 1];
   const abAllNotes = lastDraw.bas[1].notes.concat(lastDraw.tre[1].notes);
   assert.ok(abAllNotes.every(n => n.nacc <= 0), "Ab 谱面音符应全部零升号");
+  assert.ok(lastDraw.bas[1].sub.includes("A♭2"), "谱面底标仍准确拼出 A♭2");
   H.stageAllNotesOff();
 
-  // 2) Gm ([43, 50, 55, 58]) 无论 accPref=sharp 还是 flat 恒为 Bb3（绝不出现 A#）
+  // 2) Gm ([43, 50, 55, 58]) 无论 accPref=sharp 还是 flat 恒为 Bb3（绝不出现 A#），且 HUD 次行不枚举音名
   for(const pref of ["sharp", "flat"]){
     H.setStageAccPref(pref);
     for(const m of [43, 50, 55, 58]) H.stageNoteOn(m, 0.8, "kbd", {now: 300});
     assert.equal(H.__getEl("ptqChordSym").textContent, "Gm");
-    assert.ok(H.__getEl("ptqChordMeta").textContent.includes("B♭3"), `accPref=${pref} 下 Gm 应为 B♭3`);
+    assert.ok(!H.__getEl("ptqChordMeta").textContent.includes("B♭3"), `accPref=${pref} 下 HUD 次行不再枚举音名`);
     assert.ok(!H.__getEl("ptqChordMeta").textContent.includes("A♯"), `accPref=${pref} 下 Gm 不得出现 A♯`);
     lastDraw = H.__drawGrandCalls[H.__drawGrandCalls.length - 1];
+    assert.ok(lastDraw.bas[1].sub.includes("B♭3"), `accPref=${pref} 下谱面底标应为 B♭3`);
     const bb = lastDraw.bas[1].notes.find(n => n.midi === 58);
     assert.equal(bb.li, 6, "B 字母索引为 6");
     assert.equal(bb.nacc, -1, "应为降 B");
@@ -702,4 +778,192 @@ test("演奏台：stageStaffFixedF 按本位自然大/小调定调号（C 利底
   assert.equal(H.stageStaffFixedF(lyd, cTonic), 0, "C 利底亚应为 0（本位 C 大调）");
   assert.equal(H.stageStaffFixedF(lyd, ebTonic), -3, "Eb 利底亚应为 -3（本位 Eb 大调）");
   assert.equal(H.stageStaffFixedF(dor, dTonic), -1, "D 多利亚应为 -1（本位 D 小调）");
+});
+
+test("演奏台：和弦符号/功能双开关不互斥、TSD/级数与大小调快切、多义功能显示与空态去音名枚举", () => {
+  const H = createStageHarness();
+  H.renderPianoStage();
+
+  // 默认两者同时打开，#ptqFuncKeyBadge 显示 C 大调
+  assert.equal(H.state.chordShowSymbol, true);
+  assert.equal(H.state.chordShowFunc, true);
+  assert.equal(H.__getEl("ptqFuncKeyBadge").textContent, "C 大调");
+
+  // 弹奏 C 大三和弦 [48, 64, 67] -> 主显 C 与 T，且 HUD 次行不得枚举音名
+  for(const m of [48, 64, 67]) H.stageNoteOn(m, 0.8, "kbd", {now: 100});
+  assert.equal(H.__getEl("ptqChordSym").hidden, false);
+  assert.equal(H.__getEl("ptqChordSym").textContent, "C");
+  assert.equal(H.__getEl("ptqChordFunc").hidden, false);
+  assert.equal(H.__getEl("ptqFuncMain").innerHTML, "T");
+  assert.equal(H.__getEl("ptqFuncMain").dataset.group, "T");
+  assert.ok(!H.__getEl("ptqChordMeta").textContent.includes("C3"), "HUD 次行不得枚举单音名");
+  H.stageAllNotesOff();
+
+  // 弹奏多义和弦：先弹 C ([48,64,67]) 再弹主四六 C/G ([43, 60, 64]) -> prevHarmonyFunc 生效优先 T6/4 并含 .ptq-fchip 兼 K6/4
+  for(const m of [43, 60, 64]) H.stageNoteOn(m, 0.8, "kbd", {now: 200});
+  assert.equal(H.__getEl("ptqFuncMulti").hidden, false, "主四六应展示多义功能区");
+  assert.ok(H.__getEl("ptqFuncMain").innerHTML.includes("T"), "前序为主和弦 C 时 C/G 应优先主四六 T6/4");
+  assert.ok(H.__getEl("ptqFuncMulti").innerHTML.includes('class="ptq-fchip"'), "多义功能胶囊应使用 .ptq-fchip 类名");
+  assert.ok(H.__getEl("ptqFuncMulti").innerHTML.includes("兼 "), "应并列展示多义功能胶囊");
+  H.stageAllNotesOff();
+
+  // 弹奏增六和弦 Ger+6 ([44, 60, 63, 66] = Ab2 C4 Eb4 F#4) -> 精确透传 pcs 命中增六及多义兼项
+  for(const m of [44, 60, 63, 66]) H.stageNoteOn(m, 0.8, "kbd", {now: 250});
+  assert.equal(H.__getEl("ptqFuncMain").dataset.group, "AUG6", "Ab-C-Eb-F# 应经 pcs 精确识别为增六和弦");
+  assert.equal(H.__getEl("ptqFuncMulti").hidden, false);
+  assert.ok(H.__getEl("ptqFuncMulti").innerHTML.includes("兼 "), "Ger+6 应并列展示重属三全音替代兼项");
+  H.stageAllNotesOff();
+
+  // 弹奏 C 小三和弦 [48, 63, 67]，切小调与级数快切 -> 徽标与功能即时切换
+  for(const m of [48, 63, 67]) H.stageNoteOn(m, 0.8, "kbd", {now: 300});
+  H.__getEl("ptqFuncMode").querySelectorAll("[data-mode]")[1].dispatchEvent({type: "click"});
+  assert.equal(H.state.funcKeyMode, "minor");
+  assert.equal(H.__getEl("ptqFuncKeyBadge").textContent, "C 小调");
+  assert.equal(H.__getEl("ptqFuncMain").innerHTML, "t");
+
+  // 切纯粹级数 -> 功能标记切为 Roman (i)
+  H.__getEl("ptqFuncNotation").querySelectorAll("[data-notation]")[1].dispatchEvent({type: "click"});
+  assert.equal(H.state.funcNotation, "roman");
+  assert.equal(H.__getEl("ptqFuncMain").innerHTML, "i");
+
+  // 关闭和弦功能 -> 仅显和弦符号；此时再试图关闭和弦符号应被自动拦截保留
+  H.__getEl("btnPtqShowFunc").dispatchEvent({type: "click"});
+  assert.equal(H.state.chordShowFunc, false);
+  assert.equal(H.__getEl("ptqChordFunc").hidden, true);
+  assert.equal(H.__getEl("ptqChordSym").hidden, false);
+  H.__getEl("btnPtqShowSym").dispatchEvent({type: "click"});
+  assert.equal(H.state.chordShowSymbol, true, "至少保留一项显示，不得把最后一项也关闭");
+
+  // 重新打开和弦功能并关闭和弦符号 -> 仅显和弦功能（严格不互斥），同时隐藏 #ptqChordSymGrp 并给 #ptqChordHud 切 .no-sym
+  H.__getEl("btnPtqShowFunc").dispatchEvent({type: "click"});
+  H.__getEl("btnPtqShowSym").dispatchEvent({type: "click"});
+  assert.equal(H.state.chordShowSymbol, false);
+  assert.equal(H.state.chordShowFunc, true);
+  assert.equal(H.__getEl("ptqChordSym").hidden, true);
+  assert.equal(H.__getEl("ptqChordSymGrp").hidden, true);
+  assert.equal(H.__getEl("ptqChordHud").classList.contains("no-sym"), true);
+  assert.equal(H.__getEl("ptqChordFunc").hidden, false);
+
+  // 实时大谱表尊重双开关（仅功能时 label 为空、func 非空）
+  const lastDraw = H.__drawGrandCalls[H.__drawGrandCalls.length - 1];
+  assert.equal(lastDraw.tre[1].label, "");
+  assert.equal(lastDraw.tre[1].func, "i");
+
+  // 抬手空态：上次优先显示和弦符号而非一长串音名
+  H.stageAllNotesOff();
+  assert.ok(H.__getEl("ptqChordMeta").textContent.includes("上次：Cm"), "空态应优先显示上次和弦符号");
+  assert.ok(!H.__getEl("ptqChordMeta").textContent.includes("C3"), "空态不得枚举一长串音名");
+
+  // 双 false 持久化载入兜底：loadStagePrefs 自动写回 state.chordShowSymbol = true
+  H.state.chordShowSymbol = false;
+  H.state.chordShowFunc = false;
+  globalThis.localStorage.setItem("mlab-chord-show-symbol", "0");
+  globalThis.localStorage.setItem("mlab-chord-show-func", "0");
+  H.renderPianoStage();
+  assert.equal(H.state.chordShowSymbol, true, "双 false 载入必须自动写回 state.chordShowSymbol = true");
+  assert.equal(H.__getEl("ptqChordSym").hidden, false);
+  globalThis.localStorage.clear();
+});
+
+test("演奏台：弹奏行为 onsetMap/prevRoot 采集与 #ptqChordAlt 主次切换", () => {
+  const H = createStageHarness({ spyBehavior: true });
+  H.renderPianoStage();
+
+  // 按下 C3(48) t=1000，同音重击 t=1100 保留首次时间戳
+  H.stageNoteOn(48, 0.8, "kbd", {now: 1000});
+  assert.equal(H.stage.onsetMap.get(48), 1000);
+  H.stageNoteOn(48, 0.9, "pointer", {now: 1100});
+  assert.equal(H.stage.onsetMap.get(48), 1000, "同音仍在响时应保留首次按下时间戳");
+
+  // 按下 E4(64) G4(67) 形成稳定 3 音和弦 -> 更新 prevChordRootPc/BassPc 并透传 behavior
+  H.stageNoteOn(64, 0.8, "kbd", {now: 1080});
+  H.stageNoteOn(67, 0.8, "kbd", {now: 1120});
+  assert.equal(H.stage.prevChordRootPc, 0);
+  assert.equal(H.stage.prevChordBassPc, 0);
+  assert.ok(H.__behaviorLog.length > 0 && H.__behaviorLog[H.__behaviorLog.length - 1].onsetSize === 3);
+
+  // 备选和弦胶囊显示并支持点击切换主次顺序
+  assert.equal(H.__getEl("ptqChordSym").textContent, "C");
+  assert.equal(H.__getEl("ptqChordAlt").hidden, false);
+  assert.equal(H.__getEl("ptqChordAlt").textContent, "亦作 Gm11/C");
+  H.__getEl("ptqChordAlt").dispatchEvent({type: "click"});
+  assert.equal(H.__getEl("ptqChordSym").textContent, "Gm11/C");
+  assert.equal(H.__getEl("ptqChordAlt").textContent, "亦作 C");
+
+  // 踩延音踏板松手仍保留 onsetMap，松踏板后彻底清除
+  H.setStageSustain(true);
+  H.stageNoteOff(48, "kbd");
+  H.stageNoteOff(48, "pointer");
+  assert.equal(H.stage.onsetMap.has(48), true, "延音踏板保持期间应保留 onsetMap");
+  H.setStageSustain(false);
+  assert.equal(H.stage.onsetMap.has(48), false, "脱离延音踏板后应清除 onsetMap");
+  H.stageAllNotesOff();
+  assert.equal(H.stage.onsetMap.size, 0);
+  globalThis.localStorage.clear();
+});
+
+test("演奏台：连奏轨迹手动过滤「仅记录 ≥3 音和弦」含滚奏 1→2→3→4 音用例", () => {
+  const H = createStageHarness();
+  H.renderPianoStage();
+  H.stage.staffMode = "trail";
+  H.clearStageStaffTrail();
+
+  // 点击 #btnPtqTrailMin3 开启仅>=3音过滤（文案恒为「仅≥3音」）
+  const min3Btn = H.__getEl("btnPtqTrailMin3");
+  assert.equal(min3Btn.textContent, "仅≥3音");
+  min3Btn.dispatchEvent({type: "click"});
+  assert.equal(H.state.trailMinNotes, 3);
+  assert.equal(min3Btn.classList.contains("on"), true);
+  assert.equal(min3Btn.getAttribute("aria-pressed"), "true");
+  assert.equal(min3Btn.textContent, "仅≥3音");
+
+  // 单音、双音及八度重复（仅 1–2 个不同音级）均不写入轨迹
+  H.stageNoteOn(60, 0.8, "kbd", {now: 100});
+  H.stageNoteOff(60, "kbd");
+  H.stageNoteOn(60, 0.8, "kbd", {now: 300});
+  H.stageNoteOn(67, 0.8, "kbd", {now: 320});
+  H.stageAllNotesOff();
+  H.stageNoteOn(48, 0.8, "kbd", {now: 500});
+  H.stageNoteOn(60, 0.8, "kbd", {now: 510});
+  H.stageNoteOn(72, 0.8, "kbd", {now: 520});
+  H.stageAllNotesOff();
+  assert.equal(H.stage.staffTrail.length, 0, "不足 3 个不同音级不得写入轨迹");
+
+  // 慢速滚奏/琶音 1→2→3 音（间隔 > 95ms）：前两音被过滤，第 3 音凑满 3 音级时正确记入完整三和弦
+  H.stageNoteOn(60, 0.8, "kbd", {now: 1000});
+  assert.equal(H.stage.staffTrail.length, 0);
+  H.stageNoteOn(64, 0.8, "kbd", {now: 1150});
+  assert.equal(H.stage.staffTrail.length, 0);
+  H.stageNoteOn(67, 0.8, "kbd", {now: 1300});
+  assert.equal(H.stage.staffTrail.length, 1, "第 3 音凑满 3 音级应立即记入轨迹");
+  assert.deepEqual(H.stage.staffTrail[0].midis, [60, 64, 67]);
+
+  // 合并窗口内（<=95ms）继续加第 4 音 B4(71) 平滑合并到该和弦
+  H.stageNoteOn(71, 0.8, "kbd", {now: 1340});
+  assert.equal(H.stage.staffTrail.length, 1, "合并窗口内第 4 音应合并而非新增条目");
+  assert.deepEqual(H.stage.staffTrail[0].midis, [60, 64, 67, 71]);
+  H.stageAllNotesOff();
+
+  // 关闭仅>=3音过滤后恢复记录单音，文案保持「仅≥3音」且 aria-pressed="false"
+  min3Btn.dispatchEvent({type: "click"});
+  assert.equal(H.state.trailMinNotes, 1);
+  assert.equal(min3Btn.getAttribute("aria-pressed"), "false");
+  assert.equal(min3Btn.textContent, "仅≥3音");
+  H.stageNoteOn(62, 0.8, "kbd", {now: 2000});
+  assert.equal(H.stage.staffTrail.length, 2);
+  H.stageAllNotesOff();
+  globalThis.localStorage.clear();
+});
+
+test("演奏台：syncPinnedStageMetrics 兼容 body.dock-hidden 不误折叠常驻高度", () => {
+  const H = createStageHarness();
+  H.renderPianoStage();
+  H.document.body.dataset.view = "scale";
+  H.setStagePinned(true);
+  H.__getEl("secStage").getBoundingClientRect = () => ({ height: 192 });
+  H.document.body.classList.add("deck-expanded");
+  H.document.body.classList.add("dock-hidden");
+  assert.equal(H.syncPinnedStageMetrics(), 192, "body.dock-hidden 时应保留完整常驻琴台高度");
+  assert.equal(H.document.documentElement.style.getPropertyValue("--pinned-stage-h"), "192px");
+  globalThis.localStorage.clear();
 });

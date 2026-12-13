@@ -932,3 +932,39 @@ test("stageStyle：高音向上符干与上方和弦签保持安全空隙且不�
   const stemTop = Math.min(+stM[1], +stM[2]);
   assert.ok(stemTop > tagBot + 10, `高音向上符干顶端 ${stemTop} 与和弦签底缘 ${tagBot} 间隙不足`);
 });
+
+test("stageStyle：放大和弦签 + 可选功能标（双显与仅功能）保持零碰撞、最小间距 >= 12 与符干空隙", () => {
+  const tre = [
+    { label: "C13sus4", func: "D13", funcGroup: "D", active: false, notes: [{ step: 30, li: 2, nacc: 0 }, { step: 32, li: 4, nacc: 0 }] },
+    { label: "E♭m7(no5)/D♭", func: "sII6/5", funcGroup: "S", active: true, notes: [{ step: 30, li: 2, nacc: -1 }, { step: 32, li: 4, nacc: -1 }] },
+    { label: "", func: "K6/4", funcGroup: "D", active: false, notes: [{ step: 31, li: 3, nacc: 0 }] },
+  ];
+  const bas = [
+    { sub: "C3 · G3 · B♭3", notes: [{ step: 21, li: 0, nacc: 0 }] },
+    { sub: "D♭3 · E♭3 · G♭3 · B♭3", notes: [{ step: 22, li: 1, nacc: -1 }] },
+    { sub: "G2 · C3 · E3", notes: [{ step: 18, li: 4, nacc: 0 }] },
+  ];
+  const r = ML.drawGrand(tre, bas, { fixedF: 0, slotW: 46, scale: 1, alignColumns: true, stageStyle: true });
+  assert.ok(!r.markup.includes("NaN") && !r.markup.includes("undefined"));
+  assert.ok(r.markup.includes('font-size="16.5"'), "stageStyle 和弦根音应放大至 16.5px");
+  assert.ok(r.markup.includes('class="ptq-func-lbl" data-group="D"') && r.markup.includes(">D13</text>"), "双显时应在标签下方绘制功能标记");
+  assert.ok(r.markup.includes('class="ptq-func-lbl is-primary" data-group="D"') && r.markup.includes(">K6/4</text>"), "仅功能模式应独立绘制主功能签");
+
+  // 验证全部 3 个相邻矩形间距 >= 12 且高度为 25
+  const rects = [...r.markup.matchAll(/<rect class="ptq-tag-bg([^"]*)" x="(-?[\d.]+)" y="(-?[\d.]+)" width="([\d.]+)" height="([\d.]+)"/g)]
+    .map(m => ({ x: +m[2], y: +m[3], w: +m[4], h: +m[5] }));
+  assert.equal(rects.length, 3);
+  assert.ok(rects.every(rc => rc.h === 25), "放大后和弦/功能签高度应为 25");
+  for(let i = 1; i < rects.length; i++){
+    const gap = rects[i].x - (rects[i - 1].x + rects[i - 1].w);
+    assert.ok(gap >= 12, `放大后相邻和弦/功能签间距不足：${gap.toFixed(2)} < 12`);
+  }
+
+  // 验证高音向上符干与功能标记底缘保持安全空隙
+  const funcM = r.markup.match(/<text class="ptq-func-lbl"[^>]*y="(-?[\d.]+)"/);
+  const stM = r.markup.match(/<line class="st"[^>]*y1="(-?[\d.]+)"[^>]*y2="(-?[\d.]+)"/);
+  assert.ok(funcM && stM);
+  const funcY = +funcM[1];
+  const stemTop = Math.min(+stM[1], +stM[2]);
+  assert.ok(stemTop > funcY + 8, `向上符干顶端 ${stemTop} 与功能标记基线 ${funcY} 间隙不足`);
+});

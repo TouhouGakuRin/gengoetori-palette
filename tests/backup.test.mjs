@@ -221,3 +221,108 @@ test("v2.0 全部新增 mlab-* 键导出、清洗与安全恢复往返", () => {
     assert.equal(r.entries["mlab-timbre"], tb, `音色 ${tb} 应在备份白名单中`);
   }
 });
+
+test("v2.2 新增 6 个 mlab-* 键备份导出、合法性校验与非法值回退默认", () => {
+  fresh();
+  const v22Keys = {
+    "mlab-chord-show-symbol": "0",
+    "mlab-chord-show-func": "1",
+    "mlab-func-key-mode": "minor",
+    "mlab-func-notation": "roman",
+    "mlab-trail-min-notes": "3",
+    "mlab-dock-hidden": "1",
+  };
+  for(const [k, v] of Object.entries(v22Keys)) ls.setItem(k, v);
+
+  const payload = api.backupPayload("2.2.0");
+  assert.deepEqual(Object.keys(payload.entries).sort(), Object.keys(v22Keys).sort());
+
+  api.clearBackupData();
+  const parsed = api.parseBackup(JSON.stringify(payload));
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.count, 6);
+  api.applyBackup(parsed.entries);
+  for(const [k, v] of Object.entries(v22Keys)){
+    assert.equal(ls.getItem(k), v, `${k} 应原样恢复`);
+  }
+
+  // 双 "0" 备份自动兜底：mlab-chord-show-symbol 与 mlab-chord-show-func 同为 "0"/"false" 时强置 symbol="1"
+  const bothZero = api.parseBackup(JSON.stringify({
+    format: api.BACKUP_FORMAT,
+    version: 1,
+    entries: {
+      "mlab-chord-show-symbol": "0",
+      "mlab-chord-show-func": "0",
+    },
+  }));
+  assert.equal(bothZero.ok, true);
+  assert.equal(bothZero.entries["mlab-chord-show-symbol"], "1");
+  assert.equal(bothZero.entries["mlab-chord-show-func"], "0");
+
+  const bothFalse = api.parseBackup(JSON.stringify({
+    format: api.BACKUP_FORMAT,
+    version: 1,
+    entries: {
+      "mlab-chord-show-symbol": "false",
+      "mlab-chord-show-func": "false",
+    },
+  }));
+  assert.equal(bothFalse.ok, true);
+  assert.equal(bothFalse.entries["mlab-chord-show-symbol"], "1");
+  assert.equal(bothFalse.entries["mlab-chord-show-func"], "0");
+
+  // "true"/"false" 字符串标准化
+  const boolStrs = api.parseBackup(JSON.stringify({
+    format: api.BACKUP_FORMAT,
+    version: 1,
+    entries: {
+      "mlab-chord-show-symbol": "true",
+      "mlab-chord-show-func": "false",
+      "mlab-dock-hidden": "true",
+      "mlab-func-key-mode": "major",
+      "mlab-func-notation": "tsd",
+      "mlab-trail-min-notes": "1",
+    },
+  }));
+  assert.equal(boolStrs.ok, true);
+  assert.equal(boolStrs.entries["mlab-chord-show-symbol"], "1");
+  assert.equal(boolStrs.entries["mlab-chord-show-func"], "0");
+  assert.equal(boolStrs.entries["mlab-dock-hidden"], "1");
+  assert.equal(boolStrs.entries["mlab-func-key-mode"], "major");
+  assert.equal(boolStrs.entries["mlab-func-notation"], "tsd");
+  assert.equal(boolStrs.entries["mlab-trail-min-notes"], "1");
+
+  // 非法值回退默认
+  const dirty = api.parseBackup(JSON.stringify({
+    format: api.BACKUP_FORMAT,
+    version: 1,
+    entries: {
+      "mlab-chord-show-symbol": "not-bool",
+      "mlab-chord-show-func": "maybe",
+      "mlab-func-key-mode": "dorian",
+      "mlab-func-notation": "abc",
+      "mlab-trail-min-notes": "2",
+      "mlab-dock-hidden": "bad",
+    },
+  }));
+  assert.equal(dirty.ok, true);
+  assert.equal(dirty.entries["mlab-chord-show-symbol"], "1");
+  assert.equal(dirty.entries["mlab-chord-show-func"], "1");
+  assert.equal(dirty.entries["mlab-func-key-mode"], "major");
+  assert.equal(dirty.entries["mlab-func-notation"], "tsd");
+  assert.equal(dirty.entries["mlab-trail-min-notes"], "1");
+  assert.equal(dirty.entries["mlab-dock-hidden"], "0");
+
+  // 非字符串类型值仍按严格模式丢弃
+  const wrongTypes = api.parseBackup(JSON.stringify({
+    format: api.BACKUP_FORMAT,
+    version: 1,
+    entries: {
+      "mlab-func-key-mode": "minor",
+      "mlab-trail-min-notes": 3,
+      "mlab-dock-hidden": true,
+    },
+  }));
+  assert.equal(wrongTypes.ok, true);
+  assert.deepEqual(Object.keys(wrongTypes.entries), ["mlab-func-key-mode"]);
+});

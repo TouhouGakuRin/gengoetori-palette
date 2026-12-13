@@ -213,6 +213,25 @@ if(_btnTheme) _btnTheme.onclick = () => {
   if(typeof syncPianoStageTheme === "function") syncPianoStageTheme(next);
 };
 
+/* ---------- 进行台彻底隐藏 / 顶栏开关 / 右下角浮标召回 ---------- */
+const _btnTopDock = $("#btnTopDock");
+if(_btnTopDock) _btnTopDock.onclick = () => {
+  if(typeof setDockHidden === "function") setDockHidden();
+};
+const _dockRecallFab = $("#dockRecallFab");
+if(_dockRecallFab) _dockRecallFab.onclick = () => {
+  if(typeof setDockHidden === "function") setDockHidden(false);
+};
+
+/* 主音切换时联动演奏台和声功能参照主音徽标 */
+if(typeof store !== "undefined" && store && typeof store.subscribe === "function"){
+  store.subscribe(k => {
+    if(k === "tone" && typeof syncStageFuncControls === "function"){
+      syncStageFuncControls();
+    }
+  });
+}
+
 /* ---------- 弹窗：数据说明 / 统一导出 ---------- */
 const _btnDoc = $("#btnDoc");
 if(_btnDoc) _btnDoc.onclick = () => { const d = $("#dlg"); if(d && d.showModal) d.showModal(); };
@@ -672,9 +691,11 @@ document.addEventListener("keydown", e => {
   // 回到上次停下的模块；第一次打开就是音阶页
   if(typeof showModule === "function") showModule(savedModule(), { quiet: true, noScroll: true });
 
-  // 恢复全局音量 UI 与底部常驻演奏台状态
+  // 恢复全局音量 UI、进行台隐藏态与底部常驻演奏台状态
   _setGlobalVolume(state.volume != null ? state.volume : 100, !!state.muted);
+  if(typeof setDockHidden === "function") setDockHidden(!!state.dockHidden);
   if(state.stagePinned && typeof setStagePinned === "function") setStagePinned(true);
+  if(typeof syncStageFuncControls === "function") syncStageFuncControls();
 
   // 自动初始化 WebMIDI（并在首次用户手势时兜底再试一次）
   const tryAutoMidi = () => {

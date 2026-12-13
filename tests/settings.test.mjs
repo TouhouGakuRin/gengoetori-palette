@@ -529,3 +529,80 @@ test("全局主音量与 10 档音色：applyMasterVolume 三处联动、静音�
   assert.equal(engMuted, false);
   assert.ok(storeLog.some(([k, v]) => k === "volume" && v === 100));
 });
+
+test("v2.2 新增 6 个持久化键枚举/读取校验与设置页 #setAboutSec 版本同步", () => {
+  LS.clear();
+  assert.deepEqual(ML.PERSIST_ENUM.funcKeyMode, ["major", "minor"]);
+  assert.deepEqual(ML.PERSIST_ENUM.funcNotation, ["tsd", "roman"]);
+  assert.deepEqual(ML.PERSIST_ENUM.trailMinNotes, [1, 3]);
+  assert.equal(ML.PERSIST_KEY.chordShowSymbol, "mlab-chord-show-symbol");
+  assert.equal(ML.PERSIST_KEY.chordShowFunc, "mlab-chord-show-func");
+  assert.equal(ML.PERSIST_KEY.funcKeyMode, "mlab-func-key-mode");
+  assert.equal(ML.PERSIST_KEY.funcNotation, "mlab-func-notation");
+  assert.equal(ML.PERSIST_KEY.trailMinNotes, "mlab-trail-min-notes");
+  assert.equal(ML.PERSIST_KEY.dockHidden, "mlab-dock-hidden");
+
+  const st = ML.createStore({});
+  st.set("chordShowSymbol", false);
+  // 禁止双关：symbol 已为 false 时再关 func 应被拒绝
+  st.set("chordShowFunc", false);
+  assert.equal(st.get("chordShowFunc"), true);
+  st.set("chordShowSymbol", true);
+  st.set("chordShowFunc", false);
+  st.set("funcKeyMode", "minor");
+  st.set("funcNotation", "roman");
+  st.set("trailMinNotes", 3);
+  st.set("dockHidden", true);
+  assert.equal(ML.read("chordShowSymbol"), true);
+  assert.equal(ML.read("chordShowFunc"), false);
+  assert.equal(ML.read("funcKeyMode"), "minor");
+  assert.equal(ML.read("funcNotation"), "roman");
+  assert.equal(ML.read("trailMinNotes"), 3);
+  assert.equal(ML.read("dockHidden"), true);
+
+  LS.set("mlab-chord-show-symbol", "invalid");
+  LS.set("mlab-func-key-mode", "lydian");
+  LS.set("mlab-func-notation", "num");
+  LS.set("mlab-trail-min-notes", "4");
+  LS.set("mlab-dock-hidden", "bad");
+  assert.equal(ML.read("chordShowSymbol"), undefined);
+  assert.equal(ML.read("funcKeyMode"), undefined);
+  assert.equal(ML.read("funcNotation"), undefined);
+  assert.equal(ML.read("trailMinNotes"), undefined);
+  assert.equal(ML.read("dockHidden"), undefined);
+
+  // 设置页 #setAboutSec 版本号动态同步兼容
+  const settingsCode = readFileSync(join(jsDir, "51-ui-settings.js"), "utf8");
+  const verSpan = { textContent: "v__VERSION__" };
+  const aboutSec = {
+    dataset: {},
+    textContent: "幻歌鸟调色盘 · © 2026 TouhouGakurin · 代码 MIT · v__VERSION__",
+    innerHTML: "<span>幻歌鸟调色盘 · 代码 MIT</span><span class=\"setver\">v__VERSION__</span>",
+    querySelectorAll: () => [verSpan],
+  };
+  const aboutVer = { textContent: "" };
+  const els = { "#setAboutSec": aboutSec, "#setAboutVer": aboutVer };
+  const s = { a4: 440, timbre: "grand", tuning: "et", drone: false, theme: "dark", accent: "cobalt", reverb: 0.2 };
+  const sStore = ML.createStore(s);
+
+  const api = new Function(
+    "$", "document", "localStorage", "state", "store", "APP_VERSION",
+    "timbreName", "timbreOf", "setTimbre", "setTuning", "droneOn", "droneOff", "tonicObj",
+    "renderAll", "uiRegister", "refreshDataPanel",
+    settingsCode + "\nreturn { renderSettings, syncAboutSection };"
+  )(
+    sel => els[sel] || null,
+    { documentElement: { dataset: {} }, activeElement: null, querySelector: () => null },
+    localStorageStub,
+    sStore.all(), sStore, "2.2.0",
+    k => k, () => ({ hint: "" }), () => {}, () => {}, () => {}, () => {},
+    () => ({ pc: 0 }), () => {}, () => {}, () => {}
+  );
+
+  api.renderSettings();
+  assert.equal(aboutSec.dataset.version, "2.2.0");
+  assert.equal(verSpan.textContent, "v2.2.0");
+  assert.equal(aboutVer.textContent, "v2.2.0");
+  assert.ok(aboutSec.innerHTML.includes("v2.2.0"));
+  assert.ok(!aboutSec.innerHTML.includes("__VERSION__"));
+});

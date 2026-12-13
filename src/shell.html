@@ -102,7 +102,7 @@ html[data-theme="dark"]{
   --font:system-ui,-apple-system,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;
   --mono:ui-monospace,Consolas,monospace;
   --bottom-tray-h:64px;
-  --pinned-stage-h:170px;
+  --pinned-stage-h:212px;
   --shadow:0 8px 28px rgba(0,0,0,.38);
 }
 
@@ -230,12 +230,19 @@ body{
   transition:background-color var(--motion-theme) var(--motion-curve),color var(--motion-theme) var(--motion-curve);
 }
 body.stage-pinned:not([data-view="stage"]){
-  --bottom-tray-h:242px;
-  --pinned-stage-h:178px;
+  --bottom-tray-h:calc(var(--pinned-stage-h,212px) + 64px);
 }
 body.stage-pinned.deck-expanded:not([data-view="stage"]){
-  --bottom-tray-h:102px;
-  --pinned-stage-h:37px;
+  --bottom-tray-h:calc(var(--pinned-stage-h,37px) + 64px);
+}
+body.dock-hidden{
+  --bottom-tray-h:0px;
+}
+body.dock-hidden.stage-pinned:not([data-view="stage"]){
+  --bottom-tray-h:calc(var(--pinned-stage-h,212px) + 18px);
+}
+body.dock-hidden #deckDock{
+  display:none!important;
 }
 ::-webkit-scrollbar{width:7px;height:7px}
 ::-webkit-scrollbar-track{background:transparent}
@@ -325,8 +332,9 @@ button.icon-only{padding:4px 6px;min-width:var(--ctl-h)}
   display:flex;align-items:center;gap:8px;
   font-weight:650;font-size:15px;letter-spacing:.2px;white-space:nowrap;
 }
-.brand-glyph{
-  width:20px;height:20px;flex:0 0 auto;color:var(--accent);
+.brand .mark{
+  width:26px;height:26px;object-fit:contain;border-radius:6px;flex:0 0 auto;display:block;
+  border:1px solid var(--line);background:var(--well);
 }
 .brand .sub{font-weight:400;font-size:11.5px;color:var(--dim2);margin-left:2px}
 .libtoggle{display:none}
@@ -568,8 +576,8 @@ body[data-view="stage"] .lib .lib-rail-label{
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
 .tag{
-  flex:0 0 auto;font-size:10px;padding:1px 5px;border-radius:4px;border:1px solid var(--line);
-  color:var(--dim);white-space:nowrap;max-width:6.2em;overflow:hidden;text-overflow:ellipsis;
+  flex:0 0 auto;flex-shrink:0;font-size:10px;padding:1px 6px;border-radius:4px;border:1px solid var(--line);
+  color:var(--dim);white-space:nowrap;max-width:7.5em;overflow:hidden;text-overflow:ellipsis;
 }
 .tag.warn{color:var(--bad);border-color:var(--bad)}
 .tag.off{visibility:hidden}
@@ -790,6 +798,7 @@ body[data-view="stage"] .detail>#secStage{display:block}
   padding:2px 10px;border-radius:5px;font-size:11.5px;font-weight:600;
   color:var(--dim);background:transparent;border:1px solid transparent;
   font-variant-numeric:tabular-nums;
+  min-width:0;max-width:min(360px,100%);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   transition:background-color 140ms ease,color 140ms ease,border-color 140ms ease;
 }
 .inst-live-pill.is-live{
@@ -938,7 +947,7 @@ html[data-theme="light"] .inst-wk.out{
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(124px,1fr));gap:8px}
 .card{
   border:1px solid var(--line);background:var(--panel);border-radius:9px;
-  padding:9px 10px 8px;cursor:pointer;position:relative;overflow:hidden;
+  padding:9px 10px 8px;cursor:pointer;position:relative;overflow:hidden;min-width:0;max-width:100%;
   transition:border-color var(--motion-material) var(--motion-material-easing),
              background-color var(--motion-material) var(--motion-material-easing),
              box-shadow var(--motion-material) var(--motion-material-easing);
@@ -947,7 +956,10 @@ html[data-theme="light"] .inst-wk.out{
 .card:active{box-shadow:inset 0 2px 3px var(--press-shadow)}
 .card.tonic-card{border-color:var(--accent-line)}
 .card.sel{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
-.card .deg{font-size:11px;color:var(--dim);letter-spacing:.4px;display:flex;align-items:center;gap:5px;padding-right:24px}
+.card .deg{
+  font-size:11px;color:var(--dim);letter-spacing:.4px;display:flex;align-items:center;gap:5px;
+  padding-right:24px;min-width:0;max-width:100%;overflow:hidden;
+}
 .card .nm{font-size:14.5px;font-weight:650;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .card .nt{font-size:11.5px;color:var(--dim2);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .card .qc{position:absolute;top:9px;right:30px;font-size:9.5px;color:var(--dim2)}
@@ -987,17 +999,18 @@ html[data-theme="light"] .inst-wk.out{
 
 .nearest{margin:16px 0 0}
 .nearlist{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
-.nr{
+.nr,.nbr{
   border:1px solid var(--line);background:var(--panel);border-radius:8px;
-  padding:7px 11px;cursor:pointer;min-width:148px;
+  padding:7px 11px;cursor:pointer;min-width:0;max-width:100%;overflow:hidden;
+  flex:0 1 auto;
   transition:border-color var(--motion-material) var(--motion-material-easing),
              background-color var(--motion-material) var(--motion-material-easing),
              box-shadow var(--motion-material) var(--motion-material-easing);
 }
-.nr:hover{border-color:var(--accent-line);background:var(--panel2)}
-.nr:active{box-shadow:inset 0 2px 3px var(--press-shadow)}
-.nr b{display:block;font-size:13px}
-.nr span{font-size:11px;color:var(--dim2)}
+.nr:hover,.nbr:hover{border-color:var(--accent-line);background:var(--panel2)}
+.nr:active,.nbr:active{box-shadow:inset 0 2px 3px var(--press-shadow)}
+.nr b,.nbr b{display:block;font-size:13px;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nr span,.nbr span{display:block;font-size:11px;color:var(--dim2);min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* L6 七标签高阶和声与负和声抽屉 (.borrowsec) */
 .borrowsec{
@@ -1025,7 +1038,7 @@ html[data-theme="light"] .inst-wk.out{
 .neg-axis b{color:var(--warm)}
 
 .borrowrow{display:flex;gap:20px;flex-wrap:wrap;align-items:flex-start}
-.borrowgroup{flex:1 1 280px;max-width:100%}
+.borrowgroup{flex:1 1 280px;min-width:0;max-width:100%}
 .bghead{display:flex;align-items:baseline;gap:8px;margin:2px 0 7px}
 .bghead b{font-size:12px;font-weight:650;color:var(--txt)}
 .bghead i{font-style:normal;font-size:10.5px;color:var(--dim2)}
@@ -1033,7 +1046,9 @@ html[data-theme="light"] .inst-wk.out{
 .bch{
   border:1px solid var(--line);background:var(--panel2);border-radius:8px;
   padding:7px 28px 6px 9px;cursor:pointer;text-align:left;color:inherit;font:inherit;
-  min-width:110px;position:relative;display:block;
+  min-width:0;max-width:100%;position:relative;
+  display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:2px;
+  white-space:normal;overflow:hidden;
   transition:border-color var(--motion-material) var(--motion-material-easing),
              background-color var(--motion-material) var(--motion-material-easing),
              box-shadow var(--motion-material) var(--motion-material-easing);
@@ -1041,14 +1056,33 @@ html[data-theme="light"] .inst-wk.out{
 .bch:hover{border-color:var(--accent-line);background:var(--raised)}
 .bch:active{box-shadow:inset 0 2px 3px var(--press-shadow)}
 .bch.on{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
-.bch b{display:block;font-size:11px;color:var(--dim);font-weight:500}
-.bch u{display:block;font-size:13.5px;font-weight:650;text-decoration:none;margin-top:1px}
-.bch s{display:block;font-size:10.5px;color:var(--dim2);text-decoration:none;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.bch .res-pill,.bch .bch-res{
-  display:inline-block;margin-top:4px;padding:1px 6px;border-radius:4px;
-  font-size:10px;color:var(--accent);background:var(--accent-soft);border:1px solid var(--accent-line);
+.bch-top{
+  display:flex;align-items:center;gap:5px;flex-wrap:wrap;
+  min-width:0;max-width:100%;overflow:hidden;
 }
-.bch .btip,.bch .bch-tip{display:block;margin-top:3px;font-size:10.5px;color:var(--dim);line-height:1.45}
+.bch b{
+  display:block;font-size:11px;color:var(--dim);font-weight:500;
+  min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.bch u{
+  display:block;font-size:13.5px;font-weight:650;text-decoration:none;margin-top:1px;
+  min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.bch s{
+  display:block;font-size:10.5px;color:var(--dim2);text-decoration:none;margin-top:1px;
+  min-width:0;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.bch .res-pill,.bch .bch-res{
+  display:inline-block;margin-top:0;padding:1px 6px;border-radius:4px;
+  font-size:10px;color:var(--accent);background:var(--accent-soft);border:1px solid var(--accent-line);
+  min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.bch .btip,.bch .bch-tip{
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+  margin-top:2px;font-size:10.5px;color:var(--dim);line-height:1.45;
+  white-space:normal;overflow-wrap:anywhere;word-break:break-word;
+  min-width:0;max-width:100%;
+}
 .bch.sec b{color:var(--warm)}
 .bempty{font-size:11.5px;color:var(--dim2);padding:6px 2px}
 
@@ -1057,7 +1091,7 @@ html[data-theme="light"] .inst-wk.out{
    ========================================================================== */
 .cmp,.panel{
   border:1px solid var(--line);background:var(--panel);border-radius:var(--radius);
-  padding:14px 16px;margin:0;
+  padding:14px 16px;margin:0;min-width:0;max-width:100%;overflow:hidden;
 }
 .cmphead,.phead{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
 .phead h3{margin:0;font-size:14.5px;font-weight:650;letter-spacing:.2px}
@@ -1143,8 +1177,12 @@ html[data-theme="light"] .inst-wk.out{
 .qopt{
   padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);
   text-align:left;line-height:1.4;display:block;
+  min-width:0;max-width:100%;overflow:hidden;white-space:normal;overflow-wrap:anywhere;word-break:break-word;
 }
-.qopt small{display:block;color:var(--dim2);font-size:11px;margin-top:2px}
+.qopt small{
+  display:block;color:var(--dim2);font-size:11px;margin-top:2px;
+  min-width:0;max-width:100%;overflow:hidden;white-space:normal;overflow-wrap:anywhere;
+}
 .qopt.ok{border-color:var(--good);color:var(--good)}
 .qopt.ok small{color:var(--good);opacity:.85}
 .qopt.no{border-color:var(--bad);color:var(--bad)}
@@ -1205,13 +1243,94 @@ html[data-theme="light"] .inst-wk.out{
 .ptq-oct button{min-height:22px;padding:1px 6px;border-color:transparent;background:transparent}
 .ptq-oct b{min-width:22px;text-align:center;font-size:12px;color:var(--accent);font-variant-numeric:tabular-nums}
 
-/* 中区凹槽 OLED 实时和弦识别 HUD */
+/* 中区凹槽 OLED 放大实时和弦符号 + 和声功能双显 HUD (#ptqChordHud) */
+.ptq-hud-bar{
+  display:flex;align-items:stretch;gap:10px;padding:8px 12px;
+  border-bottom:1px solid var(--ptq-line);background:var(--ptq-bezel);
+}
 .ptq-hud{
-  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  display:flex;align-items:center;justify-content:space-between;gap:14px;
   background:var(--ptq-well);border:1px solid var(--ptq-line);
-  box-shadow:inset 0 2px 5px rgba(0,0,0,.55);
-  border-radius:7px;padding:5px 11px;min-height:38px;
-  flex:1 1 220px;max-width:460px;min-width:0;overflow:hidden;
+  box-shadow:inset 0 2px 6px rgba(0,0,0,.58);
+  border-radius:8px;padding:8px 14px;min-height:66px;
+  flex:1 1 auto;min-width:0;overflow:hidden;
+}
+.ptq-hud-main{
+  display:flex;align-items:center;gap:14px;min-width:0;flex:1 1 auto;overflow:hidden;
+}
+.ptq-hud-sym-grp{
+  display:flex;align-items:center;gap:8px;min-width:0;flex:0 1 auto;overflow:hidden;
+}
+.ptq-hud-sym-grp[hidden]{display:none}
+.ptq-hud.no-sym .ptq-hud-sym-grp{display:none}
+.ptq-hud.no-sym .ptq-hud-func,.ptq-hud.no-sym .ptq-chord-func{border-left:none;padding-left:0}
+.ptq-chord-sym{
+  font-family:var(--mono);font-size:34px;font-weight:750;letter-spacing:-.4px;
+  color:var(--accent);line-height:1.1;white-space:nowrap;flex:0 0 auto;
+}
+.ptq-chord-sym.idle{font-size:15px;font-weight:500;letter-spacing:0;color:#827c73}
+.ptq-chord-alt{
+  min-height:22px;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:600;
+  background:#22201d;border:1px solid #3c3833;color:#bdb6ab;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:190px;flex:0 1 auto;
+}
+.ptq-chord-alt:hover{background:#2d2a26;border-color:var(--accent-line);color:var(--txt)}
+.ptq-chord-alt[hidden]{display:none}
+.ptq-hud-func{
+  display:flex;align-items:center;gap:10px;min-width:0;flex:1 1 auto;overflow:hidden;
+  padding-left:12px;border-left:1px solid #2d2b28;
+}
+.ptq-hud-func[hidden]{display:none}
+.ptq-hud-func:first-child{padding-left:0;border-left:0}
+.ptq-func-main{
+  display:inline-flex;align-items:baseline;padding:3px 10px;border-radius:6px;
+  font-family:var(--mono);font-size:24px;font-weight:750;line-height:1.15;
+  background:#201f1d;border:1px solid #3b3833;color:#d8d1c6;
+  white-space:nowrap;flex:0 0 auto;
+}
+.ptq-func-main sub,.ptq-func-main sup{
+  font-size:.62em;line-height:0;position:relative;vertical-align:baseline;
+}
+.ptq-func-main sup{top:-.45em}
+.ptq-func-main sub{bottom:-.24em}
+.ptq-func-main[data-group="T"]{color:#74b890;border-color:rgba(116,184,144,.42);background:rgba(116,184,144,.12)}
+.ptq-func-main[data-group="S"]{color:#ddb66d;border-color:rgba(221,182,109,.42);background:rgba(221,182,109,.12)}
+.ptq-func-main[data-group="D"]{color:#e08e5e;border-color:rgba(224,142,94,.45);background:rgba(224,142,94,.13)}
+.ptq-func-main[data-group="DD"]{color:#d9735b;border-color:rgba(217,115,91,.45);background:rgba(217,115,91,.13)}
+.ptq-func-main[data-group="SEC"]{color:#d9896c;border-color:rgba(217,137,108,.42);background:rgba(217,137,108,.12)}
+.ptq-func-main[data-group="N"]{color:#8cb4d0;border-color:rgba(140,180,208,.42);background:rgba(140,180,208,.12)}
+.ptq-func-main[data-group="AUG6"]{color:#c988a0;border-color:rgba(201,136,160,.42);background:rgba(201,136,160,.12)}
+.ptq-func-main[data-group="MI"]{color:#7faeb8;border-color:rgba(127,174,184,.42);background:rgba(127,174,184,.12)}
+.ptq-func-main[data-group="CT"]{color:#b6aea2;border-color:rgba(182,174,162,.38);background:rgba(182,174,162,.10)}
+.ptq-func-main[data-group="CHR"]{color:#a69f94;border-color:rgba(166,159,148,.35);background:rgba(166,159,148,.09)}
+.ptq-func-info{
+  display:flex;flex-direction:column;gap:5px;min-width:0;flex:1 1 auto;overflow:hidden;
+}
+.ptq-func-name{
+  font-size:12px;font-weight:600;color:#cec7bc;line-height:1.25;
+  min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.ptq-func-multi{
+  display:flex;align-items:center;gap:5px;flex-wrap:nowrap;
+  min-width:0;overflow:hidden;
+}
+.ptq-func-multi:empty{display:none}
+.ptq-func-multi .ptq-fchip{
+  display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border-radius:4px;
+  font-size:10.5px;line-height:1.35;color:#b8b1a5;background:#201f1d;border:1px solid #35332f;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px;flex:0 1 auto;
+}
+.ptq-chord-meta{
+  display:block;font-size:11.5px;line-height:1.3;color:#9f998f;
+  min-width:0;max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;
+}
+.ptq-hud-ctrl{
+  display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;
+}
+.ptq-key-badge{
+  display:inline-flex;align-items:center;padding:2px 8px;min-height:24px;border-radius:5px;
+  font-size:11.5px;font-weight:650;color:var(--accent);background:var(--accent-soft);
+  border:1px solid var(--accent-line);white-space:nowrap;font-variant-numeric:tabular-nums;
 }
 
 /* 手动底部常驻演奏台 (body.stage-pinned，跨全页可用，琴键贴底、Dock 居上零遮挡) */
@@ -1226,42 +1345,39 @@ body.stage-pinned:not([data-view="stage"]) #secStage .ptq-hintbar,
 body.stage-pinned:not([data-view="stage"]) #secStage .ptq-staff-wrap{
   display:none;
 }
+body.stage-pinned:not([data-view="stage"]) #secStage .ptq-hud-bar{
+  padding:4px 10px;
+}
+body.stage-pinned:not([data-view="stage"]) #secStage .ptq-hud{
+  min-height:40px;padding:4px 10px;gap:10px;
+}
+body.stage-pinned:not([data-view="stage"]) #secStage .ptq-chord-sym{font-size:26px;line-height:1.1}
+body.stage-pinned:not([data-view="stage"]) #secStage .ptq-chord-sym.idle{font-size:13.5px}
+body.stage-pinned:not([data-view="stage"]) #secStage .ptq-func-main{font-size:19px;padding:2px 8px}
+body.stage-pinned:not([data-view="stage"]) #secStage .ptq-func-info{flex-direction:row;align-items:center;gap:8px}
+body.stage-pinned:not([data-view="stage"]) #secStage .ptq-chord-meta{max-width:160px;font-size:11px}
 body.stage-pinned:not([data-view="stage"]) #secStage .ptq-rack-bot{
   display:flex;align-items:center;justify-content:space-between;gap:8px;
-  height:36px;min-height:36px;max-height:36px;padding:0 12px;
+  height:34px;min-height:34px;max-height:34px;padding:0 10px;
   flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;
 }
 body.stage-pinned:not([data-view="stage"]) #secStage .ptq-rack-bot::-webkit-scrollbar{display:none}
-body.stage-pinned:not([data-view="stage"]) #secStage .ptq-rack-bot .ptq-zone{
+body.stage-pinned:not([data-view="stage"]) #secStage .ptq-rack-bot .ptq-zone,
+body.stage-pinned:not([data-view="stage"]) #secStage .ptq-hud-ctrl{
   flex-shrink:0;flex-wrap:nowrap;white-space:nowrap;
 }
-body.stage-pinned:not([data-view="stage"]) #secStage .ptq-hud{
-  height:26px;min-height:26px;line-height:24px;padding:0 9px;
-  flex:1 1 200px;max-width:440px;min-width:0;overflow:hidden;
-}
-body.stage-pinned:not([data-view="stage"]) #secStage .ptq-chord-sym{font-size:14px;line-height:24px}
-body.stage-pinned:not([data-view="stage"]) #secStage .ptq-chord-meta{line-height:24px;height:24px}
 body.stage-pinned:not([data-view="stage"]) #secStage .ptq-bed{padding:0 6px 4px}
 body.stage-pinned:not([data-view="stage"]) #secStage .ptq-felt{height:4px}
-body.stage-pinned:not([data-view="stage"]) #secStage .ptq-keyboard{height:132px}
+body.stage-pinned:not([data-view="stage"]) #secStage .ptq-keyboard{height:126px}
 body.stage-pinned:not([data-view="stage"]) #deckDock{
-  bottom:var(--pinned-stage-h,178px);
+  bottom:var(--pinned-stage-h,212px);
 }
-body.stage-pinned.deck-expanded:not([data-view="stage"]) #secStage .ptq-bed{
+body.stage-pinned.deck-expanded:not([data-view="stage"]) #secStage .ptq-bed,
+body.stage-pinned.deck-expanded:not([data-view="stage"]) #secStage .ptq-hud-bar{
   display:none;
 }
 body.stage-pinned.deck-expanded:not([data-view="stage"]) #deckDock{
   bottom:var(--pinned-stage-h,37px);
-}
-.ptq-hud-main{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 auto;overflow:hidden}
-.ptq-chord-sym{
-  font-family:ui-monospace,Consolas,monospace;font-size:21px;font-weight:700;
-  color:var(--accent);line-height:1.15;white-space:nowrap;flex:0 0 auto;
-}
-.ptq-chord-sym.idle{font-size:13px;font-weight:500;color:#7d7870}
-.ptq-chord-meta{
-  display:block;font-size:11px;line-height:1.35;color:#a39e95;
-  min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
 
 .ptq-led{
@@ -1431,6 +1547,28 @@ body.stage-pinned.deck-expanded:not([data-view="stage"]) #deckDock{
 .svstaff .ptq-chord-sup,.ptq-chord-sup{font-weight:600;font-size:8.8px;fill:var(--accent)}
 .svstaff .ptq-chord-slash,.ptq-chord-slash{font-weight:500;font-size:9.8px;fill:var(--dim)}
 .svstaff .ptq-sv-notes,.ptq-sv-notes{font-family:var(--mono);font-size:8.8px;font-weight:500;text-anchor:middle;fill:var(--dim);letter-spacing:.2px}
+.svstaff .ptq-func-lbl,.ptq-func-lbl{font-family:var(--mono);font-size:10.5px;font-weight:650;text-anchor:middle;fill:var(--dim);letter-spacing:.15px}
+.svstaff .ptq-func-lbl.is-primary,.ptq-func-lbl.is-primary{fill:var(--txt)}
+.svstaff .ptq-func-lbl[data-group="T"],.ptq-func-lbl[data-group="T"]{fill:#74b890}
+.svstaff .ptq-func-lbl[data-group="S"],.ptq-func-lbl[data-group="S"]{fill:#ddb66d}
+.svstaff .ptq-func-lbl[data-group="D"],.ptq-func-lbl[data-group="D"]{fill:#e08e5e}
+.svstaff .ptq-func-lbl[data-group="DD"],.ptq-func-lbl[data-group="DD"]{fill:#d9735b}
+.svstaff .ptq-func-lbl[data-group="SEC"],.ptq-func-lbl[data-group="SEC"]{fill:#d9896c}
+.svstaff .ptq-func-lbl[data-group="N"],.ptq-func-lbl[data-group="N"]{fill:#8cb4d0}
+.svstaff .ptq-func-lbl[data-group="AUG6"],.ptq-func-lbl[data-group="AUG6"]{fill:#c988a0}
+.svstaff .ptq-func-lbl[data-group="MI"],.ptq-func-lbl[data-group="MI"]{fill:#7faeb8}
+.svstaff .ptq-func-lbl[data-group="CT"],.ptq-func-lbl[data-group="CT"]{fill:#b6aea2}
+.svstaff .ptq-func-lbl[data-group="CHR"],.ptq-func-lbl[data-group="CHR"]{fill:#a69f94}
+html[data-theme="light"] .svstaff .ptq-func-lbl[data-group="T"],html[data-theme="light"] .ptq-func-lbl[data-group="T"]{fill:#1f5e3b}
+html[data-theme="light"] .svstaff .ptq-func-lbl[data-group="S"],html[data-theme="light"] .ptq-func-lbl[data-group="S"]{fill:#7a4e08}
+html[data-theme="light"] .svstaff .ptq-func-lbl[data-group="D"],html[data-theme="light"] .ptq-func-lbl[data-group="D"]{fill:#933b10}
+html[data-theme="light"] .svstaff .ptq-func-lbl[data-group="DD"],html[data-theme="light"] .ptq-func-lbl[data-group="DD"]{fill:#9a2b20}
+html[data-theme="light"] .svstaff .ptq-func-lbl[data-group="SEC"],html[data-theme="light"] .ptq-func-lbl[data-group="SEC"]{fill:#8d381e}
+html[data-theme="light"] .svstaff .ptq-func-lbl[data-group="N"],html[data-theme="light"] .ptq-func-lbl[data-group="N"]{fill:#245275}
+html[data-theme="light"] .svstaff .ptq-func-lbl[data-group="AUG6"],html[data-theme="light"] .ptq-func-lbl[data-group="AUG6"]{fill:#7d2e4e}
+html[data-theme="light"] .svstaff .ptq-func-lbl[data-group="MI"],html[data-theme="light"] .ptq-func-lbl[data-group="MI"]{fill:#235866}
+html[data-theme="light"] .svstaff .ptq-func-lbl[data-group="CT"],html[data-theme="light"] .ptq-func-lbl[data-group="CT"]{fill:#594c42}
+html[data-theme="light"] .svstaff .ptq-func-lbl[data-group="CHR"],html[data-theme="light"] .ptq-func-lbl[data-group="CHR"]{fill:#635449}
 
 /* ==========================================================================
    8. 底部常驻可折叠 8-Slot 迷你进行台 Dock (#deckDock: #dockBar + #secDeck)
@@ -1459,7 +1597,7 @@ body.stage-pinned.deck-expanded:not([data-view="stage"]) #deckDock{
 .dock-mslot,.dock-slot{
   height:38px;border:1px dashed var(--line);border-radius:6px;background:var(--well);
   display:flex;flex-direction:column;align-items:center;justify-content:center;
-  padding:2px 4px;cursor:pointer;overflow:hidden;position:relative;
+  padding:2px 4px;cursor:pointer;overflow:hidden;position:relative;min-width:0;max-width:100%;
   transition:border-color var(--motion-material) var(--motion-material-easing),
              background-color var(--motion-material) var(--motion-material-easing);
 }
@@ -1468,8 +1606,22 @@ body.stage-pinned.deck-expanded:not([data-view="stage"]) #deckDock{
 .dock-mslot.sel,.dock-slot.sel{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
 .dock-mslot.playing,.dock-slot.playing{border-color:var(--accent);background:var(--accent-soft)}
 .dock-mslot .mnum,.dock-slot .mnum{font-size:10px;color:var(--dim2);font-variant-numeric:tabular-nums}
-.dock-mslot .mch,.dock-slot .mch{font-size:11.5px;font-weight:650;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
-.dock-mslot .mdeg,.dock-slot .mdeg{font-size:9.5px;color:var(--dim);line-height:1.1}
+.dock-mslot .mch,.dock-slot .mch{font-size:11.5px;font-weight:650;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;min-width:0}
+.dock-mslot .mdeg,.dock-slot .mdeg{font-size:9.5px;color:var(--dim);line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;min-width:0}
+
+/* 隐藏态右下角召回胶囊 (#dockRecallFab) */
+.dock-recall-fab{
+  position:fixed;right:14px;bottom:14px;z-index:38;
+  display:none;align-items:center;gap:6px;
+  min-height:30px;padding:5px 12px;border-radius:999px;
+  background:var(--raised);border:1px solid var(--accent);color:var(--txt);
+  box-shadow:var(--shadow);font-size:12px;font-weight:600;
+}
+.dock-recall-fab:hover{background:var(--panel2);border-color:var(--accent);color:var(--accent)}
+body.dock-hidden .dock-recall-fab:not([hidden]){display:inline-flex}
+body.dock-hidden.stage-pinned:not([data-view="stage"]) .dock-recall-fab{
+  bottom:calc(var(--pinned-stage-h,212px) + 10px);
+}
 
 .metro-led{
   width:6px;height:6px;border-radius:50%;background:var(--dim2);display:inline-block;
@@ -1509,6 +1661,7 @@ body.stage-pinned.deck-expanded:not([data-view="stage"]) #deckDock{
   min-height:62px;border:1px dashed var(--line);border-radius:8px;background:var(--panel);
   display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;
   padding:6px 4px;font-size:12px;color:var(--dim2);
+  min-width:0;max-width:100%;overflow:hidden;
   transition:border-color var(--motion-material) var(--motion-material-easing),
              background-color var(--motion-material) var(--motion-material-easing),
              box-shadow var(--motion-material) var(--motion-material-easing);
@@ -1520,9 +1673,9 @@ body.stage-pinned.deck-expanded:not([data-view="stage"]) #deckDock{
 .slot.playing{border-color:var(--accent);background:var(--accent-soft)}
 .slot.ex{border-style:solid;border-color:var(--accent-line);background:var(--accent-soft)}
 .slot.rest{border-style:solid;border-color:var(--line);opacity:.78}
-.slot .r{font-size:10.5px;color:var(--dim2)}
-.slot .c{font-weight:650;font-size:13px}
-.slot .tag{font-size:10px;color:var(--dim2)}
+.slot .r{font-size:10.5px;color:var(--dim2);min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.slot .c{font-weight:650;font-size:13px;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.slot .tag{font-size:10px;color:var(--dim2);min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .slot .tag.dim{opacity:.55}
 .dragging{opacity:.4}
 
@@ -1614,15 +1767,11 @@ dialog::backdrop{background:rgba(0,0,0,.58)}
 .exp-midi-sec{border:1px solid var(--line);border-radius:8px;background:var(--panel2);padding:10px 12px;margin-top:8px}
 .exp-midi-sec .phead{margin-bottom:8px}
 
-.sitefoot{
-  display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;justify-content:center;
-  padding:12px 18px 18px;font-size:11px;color:var(--dim2);
+.setsec-about .setabout-line{
+  margin:0;font-size:12px;line-height:1.7;color:var(--dim);
 }
-.sitefoot .sf-name{color:var(--dim);font-weight:600}
-.sitefoot .sf-name i{font-style:normal;font-weight:400;color:var(--dim2)}
-.sitefoot b{font-weight:600;color:var(--dim)}
-.sitefoot .sf-sep{opacity:.45}
-.sitefoot .sf-ver{font-variant-numeric:tabular-nums;opacity:.85}
+.setsec-about .setabout-line b{color:var(--txt);font-weight:650}
+.setsec-about .setabout-line i{font-style:normal;color:var(--dim2)}
 
 /* 可点音乐控件禁误选文本 */
 .note,.row,.cell,.card,.bch,.nr,.slot,.dock-mslot,.chip,.qopt,.ptq-bed{
@@ -1651,7 +1800,7 @@ dialog::backdrop{background:rgba(0,0,0,.58)}
     --ch-min:#1f647a;--ch-min-line:rgba(31,100,122,.40);--shadow:none;
   }
   body{background:#fff;color:#14171c}
-  .chrome,aside.lib,#deckDock,#secMap,#secMorph,#secQuiz,#secStage,#secCmp,
+  .chrome,aside.lib,#deckDock,#dockRecallFab,#secMap,#secMorph,#secQuiz,#secStage,#secCmp,
   .expseg,.deckstaffbar,.actions,.tonedrawer,.tunerow,.instbox,.staffbar .seg,.pentaopts,.hint{display:none!important}
   body:not([data-view="scale"]) .detail>:not(section){display:block}
   .wrap{display:block!important;padding:0;gap:0}
@@ -1693,11 +1842,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
         目录
       </button>
       <div class="brand">
-        <svg class="brand-glyph" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M6.5 3.5v5.5a3.5 3.5 0 0 0 7 0V3.5"/>
-          <line x1="10" y1="12.5" x2="10" y2="17"/>
-          <path d="M3 10.5a7 7 0 0 0 14 0" opacity=".45"/>
-        </svg>
+        <img class="mark" src="assets/icon-mark.png" alt="幻歌鸟调色盘">
         幻歌鸟调色盘<span class="sub" id="brandSub"></span>
       </div>
     </div>
@@ -1729,7 +1874,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
       </button>
     </nav>
 
-    <div class="utiltrack">
+    <div class="utiltrack top-tools">
       <div class="top-vol" id="topVolWrap" title="全局主音量（支持滚轮微调，双击复位 100%）">
         <button type="button" id="btnMute" title="静音开关" aria-label="静音开关" aria-pressed="false">
           <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="2.5 6.2 5.5 6.2 9 3.5 9 12.5 5.5 9.8 2.5 9.8"/><path d="M11.2 5.8a3.2 3.2 0 0 1 0 4.4"/><path d="M13 4a5.6 5.6 0 0 1 0 8"/></svg>
@@ -1737,6 +1882,11 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
         <input class="vol-range" id="masterVol" type="range" min="0" max="150" step="1" value="100" aria-label="全局主音量">
         <span class="vol-val" id="masterVolVal">100%</span>
       </div>
+      <button type="button" class="on" id="btnTopDock" aria-pressed="true" title="显示或隐藏底部进行台">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3.5" width="3.5" height="9" rx="0.9"/><rect x="6.25" y="3.5" width="3.5" height="9" rx="0.9"/><rect x="10.5" y="3.5" width="3.5" height="9" rx="0.9"/></svg>
+        进行台
+        <span class="badge-cnt" id="topDockCnt" hidden></span>
+      </button>
       <button id="btnExport" title="统一导出：MusicXML / MIDI / SVG / PNG / 链接">
         <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v7.5"/><polyline points="5 5.5 8 2.5 11 5.5"/><path d="M3 10.5v2a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-2"/></svg>
         导出
@@ -2119,6 +2269,29 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
           </div>
         </div>
 
+        <div class="ptq-hud-bar">
+          <div class="ptq-hud" id="ptqChordHud" aria-live="polite">
+            <div class="ptq-hud-main">
+              <div class="ptq-hud-sym-grp" id="ptqChordSymGrp">
+                <span class="ptq-chord-sym idle" id="ptqChordSym">弹奏或输入 MIDI…</span>
+                <button type="button" class="ptq-chord-alt" id="ptqChordAlt" hidden title="点击查看备选和弦解释"></button>
+              </div>
+              <div class="ptq-hud-func" id="ptqChordFunc">
+                <span class="ptq-func-main" id="ptqFuncMain"></span>
+                <div class="ptq-func-info">
+                  <span class="ptq-func-name" id="ptqFuncName"></span>
+                  <div class="ptq-func-multi" id="ptqFuncMulti"></div>
+                </div>
+              </div>
+              <span class="ptq-chord-meta" id="ptqChordMeta">当前调式和弦实时识别</span>
+            </div>
+            <button type="button" class="primary" id="btnPtqCapture" title="将当前弹奏或踏板保持中的和弦写入底部进行台">
+              <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6V3.8a.8.8 0 0 1 .8-.8H6M10 3h2.2a.8.8 0 0 1 .8.8V6M13 10v2.2a.8.8 0 0 1-.8.8H10M6 13H3.8a.8.8 0 0 1-.8-.8V10"/><circle cx="8" cy="8" r="1.4"/></svg>
+              捕获 → 进行台
+            </button>
+          </div>
+        </div>
+
         <div class="ptq-rack-bot">
           <div class="ptq-zone left">
             <button type="button" class="on" id="btnPtqGuide" title="在琴键上点亮当前调式主音与特征音引导灯">调式引导灯</button>
@@ -2128,15 +2301,18 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
             </span>
           </div>
 
-          <div class="ptq-hud" aria-live="polite">
-            <div class="ptq-hud-main">
-              <span class="ptq-chord-sym idle" id="ptqChordSym">弹奏或输入 MIDI…</span>
-              <span class="ptq-chord-meta" id="ptqChordMeta">当前调式和弦实时识别</span>
+          <div class="ptq-hud-ctrl" aria-label="和弦显示与功能分析设置">
+            <button type="button" class="on" id="btnPtqShowSym" aria-pressed="true" title="开关实时和弦符号显示（可与和弦功能同时开启）">和弦符号</button>
+            <button type="button" class="on" id="btnPtqShowFunc" aria-pressed="true" title="开关实时和弦功能分析显示（可与和弦符号同时开启）">和弦功能</button>
+            <span class="ptq-key-badge" id="ptqFuncKeyBadge" title="当前和声功能参照主音与大小调">C 大调</span>
+            <div class="seg" id="ptqFuncMode" role="group" aria-label="和声功能参照调性">
+              <button type="button" class="on" data-mode="major" aria-pressed="true">大调</button>
+              <button type="button" data-mode="minor" aria-pressed="false">小调</button>
             </div>
-            <button type="button" class="primary" id="btnPtqCapture" title="将当前弹奏或踏板保持中的和弦写入底部进行台">
-              <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6V3.8a.8.8 0 0 1 .8-.8H6M10 3h2.2a.8.8 0 0 1 .8.8V6M13 10v2.2a.8.8 0 0 1-.8.8H10M6 13H3.8a.8.8 0 0 1-.8-.8V10"/><circle cx="8" cy="8" r="1.4"/></svg>
-              捕获 → 进行台
-            </button>
+            <div class="seg" id="ptqFuncNotation" role="group" aria-label="和声功能标记体系">
+              <button type="button" class="on" data-notation="tsd" aria-pressed="true" title="斯波索宾 TSD 功能标记体系">TSD</button>
+              <button type="button" data-notation="roman" aria-pressed="false" title="罗马数字级数分析体系">级数</button>
+            </div>
           </div>
 
           <div class="ptq-zone right">
@@ -2176,6 +2352,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
               <button type="button" data-acc="sharp" title="默认优先使用升号（♯）显示临时变音与黑键根音">默认 ♯</button>
               <button type="button" class="on" data-acc="flat" title="默认优先使用降号（♭）显示临时变音与黑键根音">默认 ♭</button>
             </div>
+            <button type="button" id="btnPtqTrailMin3" aria-pressed="false" title="连奏轨迹仅记录 3 个及以上不同音级的和弦，过滤单音与双音经过音">仅≥3音</button>
             <button type="button" class="on" id="btnPtqStaffKeySig" aria-pressed="true" title="切换跟随当前调式调号或无调号（C 大调临时记号）">跟随调号</button>
             <button type="button" id="btnPtqStaffClear" title="清空连奏轨迹" hidden>清空</button>
           </div>
@@ -2237,6 +2414,10 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
         <svg class="ico chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 10 8 6 12 10"/></svg>
         进行台
         <span class="badge-cnt" id="deckBadge" hidden></span>
+      </button>
+      <button type="button" class="ghost" id="btnDockHide" title="彻底隐藏底部进行台，腾出演奏与浏览空间">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 6 8 10 12 6"/><line x1="3" y1="12.5" x2="13" y2="12.5"/></svg>
+        隐藏
       </button>
     </div>
   </div>
@@ -2331,6 +2512,12 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
     <p class="hint" id="deckHint"></p>
   </section>
 </div>
+
+<button type="button" class="dock-recall-fab" id="dockRecallFab" hidden title="恢复显示底部进行台" aria-label="恢复显示底部进行台">
+  <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 10 8 6 12 10"/><rect x="2.5" y="11.5" width="11" height="2" rx="0.8"/></svg>
+  <span>进行台</span>
+  <span class="badge-cnt" id="fabDockCnt" hidden></span>
+</button>
 
 <!-- ========================================================================
      统一导出弹窗 (#exportDlg，含 MusicXML / SVG / PNG / 链接 / 原 #secMidi)
@@ -2495,10 +2682,6 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
         <span class="setlab">矿物主色</span>
         <div class="swatches" id="setAccent"></div>
       </div>
-      <div class="setrow">
-        <span class="setlab">版本</span>
-        <span class="setver">v__VERSION__ · 单文件 Web 工作室 · 代码 MIT</span>
-      </div>
     </div>
 
     <div class="setsec">
@@ -2515,30 +2698,23 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
         <button class="ghost hidden" id="btnResetData" type="button" hidden>恢复出厂</button>
         <input type="file" id="impFile" accept=".json,application/json" hidden>
       </div>
+      <p class="sethint" style="margin-top:8px">
+        设置立即生效，保存在本地浏览器或桌面版 <code>userdata\</code> / <code>%LOCALAPPDATA%\GengoetoriPalette</code> 中。A4 与律制同时影响试听、演奏台、进行台与 MIDI 音高换算。
+      </p>
     </div>
 
-    <p class="sethint">
-      设置立即生效，保存在本地浏览器或桌面版 <code>userdata\</code> / <code>%LOCALAPPDATA%\GengoetoriPalette</code> 中。A4 与律制同时影响试听、演奏台、进行台与 MIDI 音高换算。
-    </p>
+    <div class="setsec setsec-about" id="setAboutSec">
+      <div class="sethead">关于与版权</div>
+      <p class="setabout-line">
+        <b>幻歌鸟调色盘</b> <i>Gengoetori Palette</i> · © 2026 TouhouGakurin · 幻歌鸟与风声之乐 · 代码 MIT · 图标：東方Project 同人二次创作（画师 小旗 · © 上海アリス幻樂団） · <span class="setver" id="setAboutVer">v__VERSION__</span>
+      </p>
+    </div>
   </div>
   <div class="dlgfoot">
-    <span class="credit">图标：東方Project 同人 · 画师 小旗 · © 上海アリス幻樂団</span>
     <button class="ghost" id="setReset">恢复默认</button>
     <button class="primary" id="setClose">完成</button>
   </div>
 </dialog>
-
-<footer class="sitefoot">
-  <span class="sf-name">幻歌鸟调色盘 <i>Gengoetori Palette</i></span>
-  <span class="sf-sep">·</span>
-  <span class="sf-by">© 2026 <b>TouhouGakurin</b> · 幻歌鸟与风声之乐</span>
-  <span class="sf-sep">·</span>
-  <span class="sf-lic">代码 MIT</span>
-  <span class="sf-sep">·</span>
-  <span class="sf-lic">图标：東方Project 同人二次创作（画师 小旗）</span>
-  <span class="sf-sep">·</span>
-  <span class="sf-ver">v__VERSION__</span>
-</footer>
 
 <script>
 /*@SOUNDS*/

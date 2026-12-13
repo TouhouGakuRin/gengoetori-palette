@@ -585,14 +585,28 @@ function _formatLivePillText(midis, model){
   const names = sorted.map(noteLabel).join(" ");
   if(typeof identifyChord === "function"){
     try{
-      const id = identifyChord(sorted, model && model.tonic ? model.tonic.pc : 0, { flat });
+      const tpc = model && model.tonic ? model.tonic.pc : 0;
+      const id = identifyChord(sorted, tpc, { flat });
       if(id && id.symbol){
-        const degPart = id.degrees ? ` · ${id.degrees}` : "";
-        return `实时和弦：${id.symbol}${degPart}（${names}）`;
+        let fnPart = "";
+        if(typeof analyzeChordFunction === "function"){
+          try{
+            const keyMode = (typeof state !== "undefined" && state && state.funcKeyMode === "minor") ? "minor" : "major";
+            const notation = (typeof state !== "undefined" && state && state.funcNotation === "roman") ? "roman" : "tsd";
+            const fnRes = analyzeChordFunction({ id, pcs: sorted.map(_normPc) }, tpc, { keyMode, notation, accPref: flat ? "flat" : "sharp" });
+            if(fnRes && fnRes.primary){
+              fnPart = typeof formatHarmonyFuncShort === "function"
+                ? formatHarmonyFuncShort(fnRes, notation)
+                : (fnRes.primary.display || "");
+            }
+          }catch(_){}
+        }
+        const degPart = fnPart || id.degrees || "";
+        return degPart ? `实时和弦：${id.symbol} · ${degPart}` : `实时和弦：${id.symbol}`;
       }
     }catch(_){}
   }
-  return `正在发声：${names}`;
+  return sorted.length > 4 ? `正在发声：${sorted.length} 音集群` : `正在发声：${names}`;
 }
 
 function _updateLivePill(midis, model, opts){
@@ -611,6 +625,7 @@ function _updateLivePill(midis, model, opts){
   }
   if(text){
     pill.textContent = text;
+    pill.title = text;
     if(pill.classList) pill.classList.add("is-live");
     return text;
   }
@@ -619,6 +634,7 @@ function _updateLivePill(midis, model, opts){
     if(pill.classList) pill.classList.remove("is-live");
     if(pill.dataset && pill.dataset.defaultText != null){
       pill.textContent = pill.dataset.defaultText;
+      pill.title = pill.dataset.defaultText;
     }
   };
   if(o.immediate || typeof setTimeout !== "function") restore();

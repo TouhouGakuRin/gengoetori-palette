@@ -296,6 +296,130 @@ test("store：accPref 临时升降倾向默认 flat，支持 sharp/flat 持久�
   assert.equal(s3.get("accPref"), "flat", "localStorage 非法值应回退默认 flat");
 });
 
+test("store：v2.2 新增 6 键默认/切换/setState通知/持久化/非法值回退", () => {
+  LS.clear();
+  assert.equal(ML.PERSIST_KEY.chordShowSymbol, "mlab-chord-show-symbol");
+  assert.equal(ML.PERSIST_KEY.chordShowFunc, "mlab-chord-show-func");
+  assert.equal(ML.PERSIST_KEY.funcKeyMode, "mlab-func-key-mode");
+  assert.equal(ML.PERSIST_KEY.funcNotation, "mlab-func-notation");
+  assert.equal(ML.PERSIST_KEY.trailMinNotes, "mlab-trail-min-notes");
+  assert.equal(ML.PERSIST_KEY.dockHidden, "mlab-dock-hidden");
+
+  const s1 = ML.createStore({});
+  assert.equal(s1.get("chordShowSymbol"), true);
+  assert.equal(s1.get("chordShowFunc"), true);
+  assert.equal(s1.get("funcKeyMode"), "major");
+  assert.equal(s1.get("funcNotation"), "tsd");
+  assert.equal(s1.get("trailMinNotes"), 1);
+  assert.equal(s1.get("dockHidden"), false);
+
+  const events = [];
+  s1.subscribe((k, v, prev) => events.push([k, v, prev]));
+
+  s1.set("chordShowSymbol", false);
+  // 禁止双关：当 chordShowSymbol 已为 false 时，试图关闭 chordShowFunc 必须被拒绝
+  s1.set("chordShowFunc", false);
+  assert.equal(s1.get("chordShowFunc"), true, "chordShowSymbol 与 chordShowFunc 不得同时为 false");
+  assert.equal(LS.getItem("mlab-chord-show-func"), null);
+
+  s1.setState("funcKeyMode", "minor");
+  s1.setState({ funcNotation: "roman", trailMinNotes: 3, dockHidden: true });
+  // 同值不重复通知
+  s1.set("funcKeyMode", "minor");
+
+  assert.equal(events.length, 5);
+  assert.equal(s1.get("chordShowSymbol"), false);
+  assert.equal(s1.get("chordShowFunc"), true);
+  assert.equal(s1.get("funcKeyMode"), "minor");
+  assert.equal(s1.get("funcNotation"), "roman");
+  assert.equal(s1.get("trailMinNotes"), 3);
+  assert.equal(s1.get("dockHidden"), true);
+
+  assert.equal(LS.getItem("mlab-chord-show-symbol"), "0");
+  assert.equal(LS.getItem("mlab-func-key-mode"), "minor");
+  assert.equal(LS.getItem("mlab-func-notation"), "roman");
+  assert.equal(LS.getItem("mlab-trail-min-notes"), "3");
+  assert.equal(LS.getItem("mlab-dock-hidden"), "1");
+
+  // 反向：先恢复 symbol=true，再关 func=false，此时再尝试关 symbol=false 也必须被拒绝
+  s1.set("chordShowSymbol", true);
+  s1.set("chordShowFunc", false);
+  assert.equal(s1.get("chordShowFunc"), false);
+  assert.equal(LS.getItem("mlab-chord-show-func"), "0");
+  s1.set("chordShowSymbol", false);
+  assert.equal(s1.get("chordShowSymbol"), true, "最后一项显示不得被关闭");
+  // 再切回 symbol=false, func=true 以便校验后续 load()
+  s1.set("chordShowFunc", true);
+  s1.set("chordShowSymbol", false);
+
+  // 非法值不得覆盖当前有效值，也不得触发订阅通知
+  const beforeLen = events.length;
+  s1.set("chordShowSymbol", "invalid-bool");
+  s1.set("chordShowFunc", 99);
+  s1.set("funcKeyMode", "dorian");
+  s1.set("funcNotation", "nashville");
+  s1.set("trailMinNotes", 2);
+  s1.set("trailMinNotes", 1.5);
+  s1.set("trailMinNotes", true);
+  s1.set("dockHidden", null);
+  assert.equal(events.length, beforeLen, "非法值不应触发订阅通知");
+  assert.equal(s1.get("chordShowSymbol"), false);
+  assert.equal(s1.get("chordShowFunc"), true);
+  assert.equal(s1.get("funcKeyMode"), "minor");
+  assert.equal(s1.get("funcNotation"), "roman");
+  assert.equal(s1.get("trailMinNotes"), 3);
+  assert.equal(s1.get("dockHidden"), true);
+
+  // load() 正常读回
+  const s2 = ML.createStore({});
+  s2.load();
+  assert.equal(s2.get("chordShowSymbol"), false);
+  assert.equal(s2.get("chordShowFunc"), true);
+  assert.equal(s2.get("funcKeyMode"), "minor");
+  assert.equal(s2.get("funcNotation"), "roman");
+  assert.equal(s2.get("trailMinNotes"), 3);
+  assert.equal(s2.get("dockHidden"), true);
+
+  // localStorage 双 "0" 加载时自动回正 chordShowSymbol=true 并回写
+  LS.clear();
+  LS.setItem("mlab-chord-show-symbol", "0");
+  LS.setItem("mlab-chord-show-func", "0");
+  const sDoubleFalse = ML.createStore({});
+  sDoubleFalse.load();
+  assert.equal(sDoubleFalse.get("chordShowSymbol"), true, "双 false 加载应强制恢复 chordShowSymbol=true");
+  assert.equal(sDoubleFalse.get("chordShowFunc"), false);
+  assert.equal(LS.getItem("mlab-chord-show-symbol"), "1");
+
+  // 初始化传入双 false 亦强制回正
+  const sInitBothFalse = ML.createStore({ chordShowSymbol: false, chordShowFunc: false });
+  assert.equal(sInitBothFalse.get("chordShowSymbol"), true);
+  assert.equal(sInitBothFalse.get("chordShowFunc"), false);
+
+  // localStorage 非法值在 load() 时回退默认
+  LS.clear();
+  LS.setItem("mlab-chord-show-symbol", "not-bool");
+  LS.setItem("mlab-chord-show-func", "maybe");
+  LS.setItem("mlab-func-key-mode", "phrygian");
+  LS.setItem("mlab-func-notation", "solfege");
+  LS.setItem("mlab-trail-min-notes", "2");
+  LS.setItem("mlab-dock-hidden", "oops");
+  const s3 = ML.createStore({});
+  s3.load();
+  assert.equal(s3.get("chordShowSymbol"), true);
+  assert.equal(s3.get("chordShowFunc"), true);
+  assert.equal(s3.get("funcKeyMode"), "major");
+  assert.equal(s3.get("funcNotation"), "tsd");
+  assert.equal(s3.get("trailMinNotes"), 1);
+  assert.equal(s3.get("dockHidden"), false);
+
+  // _reset() 恢复默认
+  s3.setState({ chordShowSymbol: false, trailMinNotes: 3, dockHidden: true });
+  s3._reset();
+  assert.equal(s3.get("chordShowSymbol"), true);
+  assert.equal(s3.get("trailMinNotes"), 1);
+  assert.equal(s3.get("dockHidden"), false);
+});
+
 /* ---------------- 音频计划 ---------------- */
 
 test("freqOf：十二平均律，A4=440 与自定义参考都正确", () => {

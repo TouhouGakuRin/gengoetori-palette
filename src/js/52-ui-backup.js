@@ -114,14 +114,17 @@ function sanitizeTimbreValue(v){
   return BACKUP_TIMBRE_WHITELIST.indexOf(s) >= 0 ? s : "grand";
 }
 
-function sanitizeStageStaffMode(v){
+function sanitizeEnumStr(v, allowed, fallback){
   const s = String(v == null ? "" : v).trim();
-  return (s === "live" || s === "trail") ? s : "live";
+  return allowed.indexOf(s) >= 0 ? s : fallback;
+}
+
+function sanitizeStageStaffMode(v){
+  return sanitizeEnumStr(v, ["live", "trail"], "live");
 }
 
 function sanitizeAccPref(v){
-  const s = String(v == null ? "" : v).trim();
-  return (s === "sharp" || s === "flat") ? s : "flat";
+  return sanitizeEnumStr(v, ["sharp", "flat"], "flat");
 }
 
 /* 解析并校验；不认识的一律拒绝，不做"尽力而为"的猜测 */
@@ -165,7 +168,16 @@ function parseBackup(text){
     else if(k === "mlab-stage-staff-keysig") out[k] = sanitizeBoolStr(v, "1");
     else if(k === "mlab-acc-pref") out[k] = sanitizeAccPref(v);
     else if(k === "mlab-timbre") out[k] = sanitizeTimbreValue(v);
+    else if(k === "mlab-chord-show-symbol") out[k] = sanitizeBoolStr(v, "1");
+    else if(k === "mlab-chord-show-func") out[k] = sanitizeBoolStr(v, "1");
+    else if(k === "mlab-func-key-mode") out[k] = sanitizeEnumStr(v, ["major", "minor"], "major");
+    else if(k === "mlab-func-notation") out[k] = sanitizeEnumStr(v, ["tsd", "roman"], "tsd");
+    else if(k === "mlab-trail-min-notes") out[k] = sanitizeEnumStr(v, ["1", "3"], "1");
+    else if(k === "mlab-dock-hidden") out[k] = sanitizeBoolStr(v, "0");
     else out[k] = v;
+  }
+  if(out["mlab-chord-show-symbol"] === "0" && out["mlab-chord-show-func"] === "0"){
+    out["mlab-chord-show-symbol"] = "1";
   }
   const count = Object.keys(out).length;
   if(count === 0) return { ok:false, reason:"备份里没有可恢复的有效条目" };

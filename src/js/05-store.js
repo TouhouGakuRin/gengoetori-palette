@@ -34,6 +34,13 @@ const PERSIST_KEY = {
   stageKeys: "mlab-stage-keys",
   accPref: "mlab-acc-pref",
   quizFixedTonic: "mlab-quiz-fixed",
+  // v2.2 新增持久化键
+  chordShowSymbol: "mlab-chord-show-symbol",
+  chordShowFunc: "mlab-chord-show-func",
+  funcKeyMode: "mlab-func-key-mode",
+  funcNotation: "mlab-func-notation",
+  trailMinNotes: "mlab-trail-min-notes",
+  dockHidden: "mlab-dock-hidden",
   // 「你现在在看哪」也要记：以前这些值只活在内存里，重启永远回到 C 伊奥尼亚
   A: "mlab-A",
   tone: "mlab-tone",
@@ -53,6 +60,7 @@ const PERSIST_TYPE = {
   reverb: "num", attackMs: "int", releaseMs: "int",
   volume: "int", muted: "bool", stagePinned: "bool", libCollapsed: "bool",
   stageSpan: "int", stageGuide: "bool", stageKeys: "bool", quizFixedTonic: "bool",
+  chordShowSymbol: "bool", chordShowFunc: "bool", trailMinNotes: "int", dockHidden: "bool",
   tone: "int", chord: "int", b4: "int", b7: "int",
 };
 const PERSIST_RANGE = {
@@ -71,6 +79,9 @@ const PERSIST_ENUM = {
   accPref: ["sharp", "flat"],
   pentaChord: ["tertian", "quintal"],
   tuning: ["et", "just"],
+  funcKeyMode: ["major", "minor"],
+  funcNotation: ["tsd", "roman"],
+  trailMinNotes: [1, 3],
   b4: [0, 5, 6],
   b7: [0, 10, 11],
 };
@@ -85,17 +96,61 @@ const ACCENT_MIGRATE = {
   rose: "vermilion",
 };
 
+const DEFAULTS = {
+  accPref: "flat",
+  chordShowSymbol: true,
+  chordShowFunc: true,
+  funcKeyMode: "major",
+  funcNotation: "tsd",
+  trailMinNotes: 1,
+  dockHidden: false,
+};
+
 function migrateAccent(v){
   return Object.prototype.hasOwnProperty.call(ACCENT_MIGRATE, v) ? ACCENT_MIGRATE[v] : v;
 }
 
+function parseBoolValue(v){
+  if(typeof v === "boolean") return v;
+  if(v === 1 || v === 0) return v === 1;
+  if(typeof v === "string"){
+    const s = v.trim().toLowerCase();
+    if(s === "1" || s === "true") return true;
+    if(s === "0" || s === "false") return false;
+  }
+  return undefined;
+}
+
 function createStore(initial){
-  const data = Object.assign({ accPref: "flat" }, initial || {});
+  const data = Object.assign({}, DEFAULTS, initial || {});
   if(data.accent !== undefined) data.accent = migrateAccent(data.accent);
-  if(PERSIST_ENUM.accPref.indexOf(data.accPref) < 0) data.accPref = "flat";
+  for(const k in DEFAULTS){
+    if(PERSIST_TYPE[k] === "bool"){
+      if(typeof data[k] !== "boolean") data[k] = DEFAULTS[k];
+    } else if(PERSIST_ENUM[k]){
+      const isInt = PERSIST_TYPE[k] === "int";
+      const val = isInt
+        ? (typeof data[k] === "boolean" || data[k] === null || data[k] === "" ? NaN : Number(data[k]))
+        : data[k];
+      const ok = (!isInt || Number.isInteger(val)) && PERSIST_ENUM[k].indexOf(val) >= 0;
+      data[k] = ok ? val : DEFAULTS[k];
+    }
+  }
+  if(data.chordShowSymbol === false && data.chordShowFunc === false){
+    data.chordShowSymbol = true;
+  }
   const subs = [];
   function clamp(k, v){
-    if(PERSIST_TYPE[k] === "bool") return !!v;
+    if(PERSIST_TYPE[k] === "bool"){
+      if(k === "chordShowSymbol" || k === "chordShowFunc" || k === "dockHidden"){
+        const b = parseBoolValue(v);
+        if(b === undefined) return data[k];
+        if(b === false && k === "chordShowSymbol" && data.chordShowFunc === false) return data[k];
+        if(b === false && k === "chordShowFunc" && data.chordShowSymbol === false) return data[k];
+        return b;
+      }
+      return !!v;
+    }
     if(PERSIST_RANGE[k]){
       const [lo, hi] = PERSIST_RANGE[k];
       const t = PERSIST_TYPE[k] === "int" ? Math.round(+v) : +v;
@@ -103,7 +158,16 @@ function createStore(initial){
       return Math.max(lo, Math.min(hi, t));
     }
     if(PERSIST_ENUM[k]){
-      let val = PERSIST_TYPE[k] === "int" ? Math.round(+v) : v;
+      let val = v;
+      if(PERSIST_TYPE[k] === "int"){
+        if(v === null || v === undefined || typeof v === "boolean" || (typeof v === "string" && !v.trim())){
+          return data[k];
+        }
+        const n = Number(v);
+        if(!isFinite(n)) return data[k];
+        if(k === "trailMinNotes" && !Number.isInteger(n)) return data[k];
+        val = Math.round(n);
+      }
       if(k === "accent") val = migrateAccent(val);
       if(PERSIST_ENUM[k].indexOf(val) < 0) return data[k];
       return val;
@@ -125,6 +189,15 @@ function createStore(initial){
       return val;
     },
 
+    setState(k, v, opts){
+      if(k && typeof k === "object"){
+        const o = v;
+        for(const key in k) api.set(key, k[key], o);
+        return data;
+      }
+      return api.set(k, v, opts);
+    },
+
     subscribe(f){
       subs.push(f);
       return () => { const i = subs.indexOf(f); if(i >= 0) subs.splice(i, 1); };
@@ -136,6 +209,10 @@ function createStore(initial){
         const raw = read(k);
         if(raw !== undefined) data[k] = raw;
       }
+      if(data.chordShowSymbol === false && data.chordShowFunc === false){
+        data.chordShowSymbol = true;
+        persist("chordShowSymbol", true);
+      }
       // 调式 id 可能是旧版本留下的、或手工改过的；不在表里就回默认，别把界面带进不存在的调式
       if(typeof byId === "function"){
         if(data.A != null && !byId(data.A)) data.A = initial.A;
@@ -145,7 +222,11 @@ function createStore(initial){
     },
 
     // 仅测试用：不碰 localStorage
-    _reset(){ sessionSuspended = false; for(const k in initial) data[k] = initial[k]; },
+    _reset(){
+      sessionSuspended = false;
+      for(const k in DEFAULTS) data[k] = DEFAULTS[k];
+      for(const k in initial) data[k] = initial[k];
+    },
 
     // 会话键批量落盘：这些值大多被老代码直接赋值，不经过 set()
     saveSession(){
@@ -203,9 +284,19 @@ function read(k){
     if(s === null) return undefined;
     let v;
     const t = PERSIST_TYPE[k];
-    if(t === "int") v = parseInt(s, 10);
-    else if(t === "num") v = parseFloat(s);
-    else if(t === "bool") v = s === "1" || s === "true";
+    if(t === "int"){
+      const tr = s.trim();
+      v = /^-?\d+$/.test(tr) ? Number(tr) : NaN;
+      if(!isFinite(v)) return undefined;
+    }
+    else if(t === "num"){
+      v = parseFloat(s);
+      if(!isFinite(v)) return undefined;
+    }
+    else if(t === "bool"){
+      v = parseBoolValue(s);
+      if(v === undefined) return undefined;
+    }
     else v = s;
 
     if(k === "accent") v = migrateAccent(v);

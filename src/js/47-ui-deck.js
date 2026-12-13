@@ -19,6 +19,7 @@ const deck = {
   loop: false,
   metronome: false,
   expanded: false,
+  hidden: false,
   player: null,
   satb: false,
   four: false,
@@ -447,10 +448,66 @@ function loadDeck(){
   }catch(_){}
 }
 
-/* ---------- 折叠态 Dock 展开/收起 ---------- */
+/* ---------- 折叠态 Dock 展开/收起 与 彻底隐藏/召回 ---------- */
+
+function syncDockVisibilityUI(){
+  const hidden = !!deck.hidden;
+  if(typeof document !== "undefined" && document.body && document.body.classList){
+    document.body.classList.toggle("dock-hidden", hidden);
+  }
+  const dock = deckEl("deckDock");
+  if(dock && typeof dock.setAttribute === "function"){
+    dock.setAttribute("aria-hidden", hidden ? "true" : "false");
+  }
+  const topBtn = deckEl("btnTopDock");
+  if(topBtn){
+    if(topBtn.classList) topBtn.classList.toggle("on", !hidden);
+    if(typeof topBtn.setAttribute === "function") topBtn.setAttribute("aria-pressed", hidden ? "false" : "true");
+    topBtn.title = hidden ? "显示底部进行台" : "隐藏底部进行台";
+  }
+  const fab = deckEl("dockRecallFab");
+  if(fab){
+    fab.hidden = !hidden;
+  }
+}
+
+function syncDockBadges(){
+  const cnt = deckSeq().length;
+  const txt = cnt ? String(cnt) : "";
+  for(const id of ["deckBadge", "topDockCnt", "fabDockCnt"]){
+    const el = deckEl(id);
+    if(el){
+      el.textContent = txt;
+      el.hidden = cnt === 0;
+    }
+  }
+}
+
+function setDockHidden(hidden){
+  const next = hidden === undefined ? !deck.hidden : !!hidden;
+  if(next && deck.expanded){
+    deckExpand(false);
+  }
+  deck.hidden = next;
+  if(typeof store !== "undefined" && store && typeof store.set === "function"){
+    store.set("dockHidden", next);
+  } else if(typeof state !== "undefined" && state){
+    state.dockHidden = next;
+    try{ localStorage.setItem("mlab-dock-hidden", next ? "1" : "0"); }catch(_){}
+  } else {
+    try{ localStorage.setItem("mlab-dock-hidden", next ? "1" : "0"); }catch(_){}
+  }
+  syncDockVisibilityUI();
+  syncDockBadges();
+  if(typeof syncPinnedStageMetrics === "function") syncPinnedStageMetrics();
+  return deck.hidden;
+}
 
 function deckExpand(open){
   const next = open === undefined ? !deck.expanded : !!open;
+  if(next && deck.hidden){
+    setDockHidden(false);
+  }
   deck.expanded = next;
   const dock = deckEl("deckDock");
   if(dock && dock.classList) dock.classList.toggle("is-expanded", next);
@@ -538,12 +595,8 @@ function syncDeckToolbar(){
   if(bpmEl && (typeof document === "undefined" || document.activeElement !== bpmEl)){
     if(typeof curBpm === "function") bpmEl.value = String(curBpm());
   }
-  const badge = deckEl("deckBadge");
-  if(badge){
-    const cnt = deckSeq().length;
-    badge.textContent = cnt ? String(cnt) : "";
-    badge.hidden = cnt === 0;
-  }
+  syncDockBadges();
+  syncDockVisibilityUI();
 
   const pinBtn = deckEl("btnDockStagePin");
   if(pinBtn){
@@ -1705,6 +1758,7 @@ if(oldLoopEl && oldLoopEl.type === "checkbox"){
 }
 
 bindElClick("btnDockExpand", () => deckExpand());
+bindElClick("btnDockHide", () => setDockHidden(true));
 
 bindElClick("btnDockStagePin", () => {
   if(typeof setStagePinned === "function"){

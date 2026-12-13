@@ -427,7 +427,13 @@ function renderOutside(m, t){
       const isOn = !!(sel && sel.key === x.key && sel.kind === x.kind);
       const resHtml = x.resolveTo ? `<span class="res-pill">→ ${escapeHtml(x.resolveTo)}</span>` : "";
       const tipHtml = x.tip ? `<span class="btip">${escapeHtml(x.tip)}</span>` : "";
-      return `<button type="button" class="bch${x.kind === "secondary" ? " sec" : ""}${isOn ? " on" : ""}" data-idx="${idx}" data-key="${x.key}" data-kind="${x.kind}" title="${escapeHtml((x.roman || "") + " · " + (x.names || []).join(" "))}">`
+      const titleParts = [
+        [x.roman, x.symbol || x.name].filter(Boolean).join(" "),
+        x.resolveTo ? `→ ${x.resolveTo}` : "",
+        (x.names || []).join(" "),
+        x.tip || "",
+      ].filter(Boolean);
+      return `<button type="button" class="bch${x.kind === "secondary" ? " sec" : ""}${isOn ? " on" : ""}" data-idx="${idx}" data-key="${x.key}" data-kind="${x.kind}" title="${escapeHtml(titleParts.join(" · "))}">`
         + `<span class="add" title="加到进行台">${plusIco}</span>`
         + `<div class="bch-top"><b>${escapeHtml(x.roman)}</b>${resHtml}</div>`
         + `<u>${escapeHtml(x.symbol || x.name)}</u>`
@@ -472,9 +478,15 @@ function renderOutside(m, t){
   const o = outsideChords(m, t, size);
   const bt = $("#borrowFromTitle");
   if(bt) bt.textContent = o.parallel.cn;
-  const card = x => `<button type="button" class="bch${x.kind === "secondary" ? " sec" : ""}${sel && sel.key === x.key && sel.kind === x.kind ? " on" : ""}" data-key="${x.key}" data-kind="${x.kind}" title="${escapeHtml(x.roman + " · " + x.names.join(" "))}">`
-    + `<span class="add" title="加到进行台">${plusIco}</span>`
-    + `<b>${escapeHtml(x.roman)}</b><u>${escapeHtml(x.symbol)}</u><s>${escapeHtml(x.names.join(" "))}</s></button>`;
+  const card = x => {
+    const titleParts = [
+      [x.roman, x.symbol].filter(Boolean).join(" "),
+      (x.names || []).join(" "),
+    ].filter(Boolean);
+    return `<button type="button" class="bch${x.kind === "secondary" ? " sec" : ""}${sel && sel.key === x.key && sel.kind === x.kind ? " on" : ""}" data-key="${x.key}" data-kind="${x.kind}" title="${escapeHtml(titleParts.join(" · "))}">`
+      + `<span class="add" title="加到进行台">${plusIco}</span>`
+      + `<b>${escapeHtml(x.roman)}</b><u>${escapeHtml(x.symbol)}</u><s>${escapeHtml(x.names.join(" "))}</s></button>`;
+  };
 
   g1.innerHTML = notHept ? empty("只有七声音阶才谈得上平行调借用")
     : (o.borrow.length ? o.borrow.map(card).join("") : empty("这条音阶的另一侧和它重合，借不出新和弦"));

@@ -189,7 +189,16 @@ function stageColTextHalfW(g){
   if(!g) return 0;
   let halfW = 0;
   if(g.label){
-    halfW = Math.max(halfW, (estSvgTextW(g.label, 12.2) + 22) / 2);
+    const tagW = Math.max(32, estSvgTextW(g.label, 16.5) + 16);
+    halfW = Math.max(halfW, (tagW + 14) / 2);
+  }
+  if(g.func){
+    if(g.label){
+      halfW = Math.max(halfW, (estSvgTextW(g.func, 11.0) + 20) / 2);
+    } else {
+      const fTagW = Math.max(32, estSvgTextW(g.func, 14.5) + 16);
+      halfW = Math.max(halfW, (fTagW + 14) / 2);
+    }
   }
   if(g.sub){
     const lines = splitNoteSubLines(g.sub);
@@ -444,12 +453,14 @@ function drawStaff(groups, opts){
   }
   const lo = minS - 3, hi = maxS + 3;
   const hasStageLabel = stageStyle && groups.some(g => g && g.label);
+  const hasStageFunc = stageStyle && groups.some(g => g && g.func);
   const maxStageSubLines = stageStyle
     ? groups.reduce((mx, g) => Math.max(mx, (g && g.sub) ? splitNoteSubLines(g.sub).length : 0), 0)
     : 0;
   let padT = opts.padTop != null ? opts.padTop : 25;
   let padB = opts.padBot != null ? opts.padBot : 27;
-  if(hasStageLabel && padT < 36) padT = 36;
+  if(hasStageLabel && hasStageFunc && padT < 58) padT = 58;
+  else if((hasStageLabel || hasStageFunc) && padT < 46) padT = 46;
   if(maxStageSubLines > 0){
     const wantBot = maxStageSubLines >= 2 ? 44 : 32;
     if(padB < wantBot) padB = wantBot;
@@ -498,19 +509,32 @@ function drawStaff(groups, opts){
     // label/sub 可能来自 URL 或备份导入的借用和弦，拼进 SVG 文本节点前必须转义
     if(stageStyle){
       if(g.label){
-        const tagW = Math.max(26, estSvgTextW(g.label, 12.2) + 10);
-        const tagH = 19;
+        const tagW = Math.max(32, estSvgTextW(g.label, 16.5) + 16);
+        const tagH = 25;
         const tagX = cx - tagW / 2;
-        const tagY = 4;
+        const tagY = 3;
         const tagCls = g.active ? "ptq-tag-bg is-active" : "ptq-tag-bg";
         const parsed = parseStageChordLabel(g.label);
         let spans = "";
-        if(parsed.root) spans += `<tspan class="ptq-chord-root">${escapeHtml(parsed.root)}</tspan>`;
-        if(parsed.qual) spans += `<tspan class="ptq-chord-qual">${escapeHtml(parsed.qual)}</tspan>`;
-        if(parsed.tension) spans += `<tspan class="ptq-chord-sup" dy="-2.2">${escapeHtml(parsed.tension)}</tspan>`;
-        if(parsed.slash) spans += `<tspan class="ptq-chord-slash"${parsed.tension ? ' dy="2.2"' : ""}>${escapeHtml(parsed.slash)}</tspan>`;
-        o += `<rect class="${tagCls}" x="${tagX.toFixed(1)}" y="${tagY}" width="${tagW.toFixed(1)}" height="${tagH}" rx="4.5"/>`;
-        o += `<text class="ptq-chord-lbl" x="${cx.toFixed(1)}" y="${(tagY + 13.5).toFixed(1)}">${spans}</text>`;
+        if(parsed.root) spans += `<tspan font-size="16.5" style="font-size:16.5px" class="ptq-chord-root">${escapeHtml(parsed.root)}</tspan>`;
+        if(parsed.qual) spans += `<tspan font-size="13.8" style="font-size:13.8px" class="ptq-chord-qual">${escapeHtml(parsed.qual)}</tspan>`;
+        if(parsed.tension) spans += `<tspan font-size="11.0" style="font-size:11.0px" class="ptq-chord-sup" dy="-2.8">${escapeHtml(parsed.tension)}</tspan>`;
+        if(parsed.slash) spans += `<tspan font-size="12.4" style="font-size:12.4px" class="ptq-chord-slash"${parsed.tension ? ' dy="2.8"' : ""}>${escapeHtml(parsed.slash)}</tspan>`;
+        o += `<rect class="${tagCls}" x="${tagX.toFixed(1)}" y="${tagY}" width="${tagW.toFixed(1)}" height="${tagH}" rx="5"/>`;
+        o += `<text class="ptq-chord-lbl" x="${cx.toFixed(1)}" y="${(tagY + 18.0).toFixed(1)}">${spans}</text>`;
+        if(g.func){
+          const gAttr = g.funcGroup ? ` data-group="${escapeHtml(g.funcGroup)}"` : "";
+          o += `<text class="ptq-func-lbl"${gAttr} font-size="11.0" style="font-size:11.0px;font-weight:650;text-anchor:middle" x="${cx.toFixed(1)}" y="${(tagY + tagH + 12.0).toFixed(1)}">${escapeHtml(g.func)}</text>`;
+        }
+      } else if(g.func){
+        const tagW = Math.max(32, estSvgTextW(g.func, 14.5) + 16);
+        const tagH = 25;
+        const tagX = cx - tagW / 2;
+        const tagY = 3;
+        const tagCls = g.active ? "ptq-tag-bg is-active" : "ptq-tag-bg";
+        const gAttr = g.funcGroup ? ` data-group="${escapeHtml(g.funcGroup)}"` : "";
+        o += `<rect class="${tagCls}" x="${tagX.toFixed(1)}" y="${tagY}" width="${tagW.toFixed(1)}" height="${tagH}" rx="5"/>`;
+        o += `<text class="ptq-func-lbl is-primary"${gAttr} font-size="14.5" style="font-size:14.5px;font-weight:700;text-anchor:middle" x="${cx.toFixed(1)}" y="${(tagY + 17.6).toFixed(1)}">${escapeHtml(g.func)}</text>`;
       }
       if(g.sub){
         const lines = splitNoteSubLines(g.sub);

@@ -337,6 +337,36 @@ function renderTimbreGroups(box, cur, onPick){
   });
 }
 
+function syncAboutSection(){
+  if(typeof $ !== "function") return;
+  const ver = (typeof APP_VERSION === "string" && APP_VERSION && APP_VERSION !== "__VERSION__")
+    ? APP_VERSION
+    : "";
+  const replaceVerToken = el => {
+    if(!el || !ver) return;
+    const cur = String(el.textContent || "");
+    if(!cur.trim()) el.textContent = `v${ver}`;
+    else if(cur.indexOf("__VERSION__") >= 0) el.textContent = cur.replaceAll("__VERSION__", ver);
+  };
+  const sec = $("#setAboutSec");
+  if(sec){
+    if(ver){
+      if(sec.dataset) sec.dataset.version = ver;
+      if(typeof sec.querySelectorAll === "function"){
+        sec.querySelectorAll("[data-about-ver], .setver, .about-ver").forEach(replaceVerToken);
+      }
+      if(typeof sec.textContent === "string" && sec.textContent.indexOf("__VERSION__") >= 0){
+        if(typeof sec.innerHTML === "string" && sec.innerHTML.indexOf("__VERSION__") >= 0){
+          sec.innerHTML = sec.innerHTML.replaceAll("__VERSION__", ver);
+        } else {
+          sec.textContent = sec.textContent.replaceAll("__VERSION__", ver);
+        }
+      }
+    }
+  }
+  replaceVerToken($("#setAboutVer"));
+}
+
 function renderSettings(){
   const curTimbre = state.timbre || TIMBRE_DEFAULT;
   renderTimbreGroups($("#setTimbre"), curTimbre, v => {
@@ -589,6 +619,7 @@ function renderSettings(){
     });
   }
 
+  syncAboutSection();
   if(typeof refreshDataPanel === "function") refreshDataPanel();
 }
 
@@ -644,6 +675,7 @@ function bindSettings(){
   applyAttackMs(curAttackMs());
   applyReleaseMs(curReleaseMs());
   applySkin();
+  syncAboutSection();
 }
 
 uiRegister("settings", renderSettings);

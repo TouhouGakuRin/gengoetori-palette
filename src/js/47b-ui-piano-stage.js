@@ -103,6 +103,11 @@ const stage = {
   showKeys: true,
   pinned: false,
   accPref: "flat",
+  chordShowSymbol: true,
+  chordShowFunc: true,
+  funcKeyMode: "major",
+  funcNotation: "tsd",
+  trailMinNotes: 1,
   staffMode: "live",
   staffFollowKey: true,
   staffTrail: [],
@@ -117,6 +122,19 @@ const stage = {
   heldBySource: new Map(),
   // 延音踏板保持中的 MIDI 集合（手指已松开但踏板未抬）
   sustainedMidis: new Set(),
+  // 弹奏时序采集：midi -> 首次按下时间戳（ms，真正抬起且脱离延音后清除）
+  onsetMap: new Map(),
+  // 前序稳定和弦（>=3 音级）根音、低音与和声功能，供连续性加权与 K6/4 vs T6/4 判定
+  prevChordRootPc: null,
+  prevChordBassPc: null,
+  prevChord: null,
+  prevHarmonyFunc: null,
+  lastStableHarmonyFunc: null,
+  lastStableActiveKey: "",
+  // 当前备选和弦切换索引（活跃音集变化时自动归 0）
+  preferredAltIdx: 0,
+  lastActiveKey: "",
+  currentCandidates: [],
   // 实时力度记录：midi -> 0..1
   velocities: new Map(),
   // 键盘按键 -> 触发的 MIDI（防移八度后松键卡音）
@@ -136,6 +154,162 @@ function ptqIcon(name, cls){
 function ptqEl(id){
   if(typeof document === "undefined" || typeof document.getElementById !== "function") return null;
   return document.getElementById(id);
+}
+
+function ptqNowMs(overrideMs){
+  if(overrideMs !== undefined && overrideMs !== null && isFinite(Number(overrideMs))) return Number(overrideMs);
+  if(typeof performance !== "undefined" && performance && typeof performance.now === "function"){
+    return performance.now();
+  }
+  return Date.now();
+}
+
+function getStageChordShowSymbol(){
+  if(typeof state !== "undefined" && state && typeof state.chordShowSymbol === "boolean"){
+    stage.chordShowSymbol = state.chordShowSymbol;
+  }
+  return stage.chordShowSymbol !== false;
+}
+
+function getStageChordShowFunc(){
+  if(typeof state !== "undefined" && state && typeof state.chordShowFunc === "boolean"){
+    stage.chordShowFunc = state.chordShowFunc;
+  }
+  return stage.chordShowFunc !== false;
+}
+
+function getStageFuncKeyMode(){
+  if(typeof state !== "undefined" && state && (state.funcKeyMode === "major" || state.funcKeyMode === "minor")){
+    stage.funcKeyMode = state.funcKeyMode;
+  }
+  return stage.funcKeyMode === "minor" ? "minor" : "major";
+}
+
+function getStageFuncNotation(){
+  if(typeof state !== "undefined" && state && (state.funcNotation === "tsd" || state.funcNotation === "roman")){
+    stage.funcNotation = state.funcNotation;
+  }
+  return stage.funcNotation === "roman" ? "roman" : "tsd";
+}
+
+function getStageTrailMinNotes(){
+  if(typeof state !== "undefined" && state && (Number(state.trailMinNotes) === 3 || Number(state.trailMinNotes) === 1)){
+    stage.trailMinNotes = Number(state.trailMinNotes);
+  }
+  return Number(stage.trailMinNotes) >= 3 ? 3 : 1;
+}
+
+function setStageChordShowSymbol(on){
+  const next = !!on;
+  if(!next && !getStageChordShowFunc()){
+    if(typeof toast === "function") toast("和弦符号与和弦功能至少保留一项显示");
+    syncStageFuncControls(true);
+    return true;
+  }
+  stage.chordShowSymbol = next;
+  saveStagePref("mlab-chord-show-symbol", "chordShowSymbol", next);
+  syncStageFuncControls(true);
+  updateStageHud();
+  renderStageStaff();
+  return stage.chordShowSymbol;
+}
+
+function setStageChordShowFunc(on){
+  const next = !!on;
+  if(!next && !getStageChordShowSymbol()){
+    if(typeof toast === "function") toast("和弦符号与和弦功能至少保留一项显示");
+    syncStageFuncControls(true);
+    return true;
+  }
+  stage.chordShowFunc = next;
+  saveStagePref("mlab-chord-show-func", "chordShowFunc", next);
+  syncStageFuncControls(true);
+  updateStageHud();
+  renderStageStaff();
+  return stage.chordShowFunc;
+}
+
+function setStageFuncKeyMode(mode){
+  const next = mode === "minor" ? "minor" : "major";
+  stage.funcKeyMode = next;
+  saveStagePref("mlab-func-key-mode", "funcKeyMode", next);
+  syncStageFuncControls(true);
+  updateStageHud();
+  renderStageStaff();
+  broadcastStageLiveMidis("funcKeyMode");
+  return stage.funcKeyMode;
+}
+
+function setStageFuncNotation(notation){
+  const next = notation === "roman" ? "roman" : "tsd";
+  stage.funcNotation = next;
+  saveStagePref("mlab-func-notation", "funcNotation", next);
+  syncStageFuncControls(true);
+  updateStageHud();
+  renderStageStaff();
+  broadcastStageLiveMidis("funcNotation");
+  return stage.funcNotation;
+}
+
+function setStageTrailMinNotes(minNotes){
+  const next = Number(minNotes) >= 3 ? 3 : 1;
+  stage.trailMinNotes = next;
+  saveStagePref("mlab-trail-min-notes", "trailMinNotes", next);
+  const mode = typeof activeMode === "function" ? activeMode() : null;
+  const tonic = typeof tonicObj === "function" ? tonicObj() : {pc: 0, li: 0, acc: 0};
+  syncStageStaffControls(stageStaffFixedF(mode, tonic), mode, tonic);
+  return stage.trailMinNotes;
+}
+
+function syncStageFuncControls(skipRender){
+  const showSym = getStageChordShowSymbol();
+  const showFunc = getStageChordShowFunc();
+  const keyMode = getStageFuncKeyMode();
+  const notation = getStageFuncNotation();
+
+  const symBtn = ptqEl("btnPtqShowSym");
+  if(symBtn){
+    if(symBtn.classList) symBtn.classList.toggle("on", showSym);
+    if(typeof symBtn.setAttribute === "function") symBtn.setAttribute("aria-pressed", showSym ? "true" : "false");
+  }
+  const funcBtn = ptqEl("btnPtqShowFunc");
+  if(funcBtn){
+    if(funcBtn.classList) funcBtn.classList.toggle("on", showFunc);
+    if(typeof funcBtn.setAttribute === "function") funcBtn.setAttribute("aria-pressed", showFunc ? "true" : "false");
+  }
+  const badge = ptqEl("ptqFuncKeyBadge");
+  if(badge){
+    const t = typeof tonicObj === "function" ? tonicObj() : {pc: 0, li: 0, acc: 0};
+    const tStr = (t && typeof noteName === "function") ? noteName(t.li, t.acc) : "C";
+    badge.textContent = `${tStr} ${keyMode === "minor" ? "小调" : "大调"}`;
+  }
+  const modeBox = ptqEl("ptqFuncMode");
+  if(modeBox && typeof modeBox.querySelectorAll === "function"){
+    modeBox.querySelectorAll("[data-mode]").forEach(b => {
+      const on = b.dataset.mode === keyMode;
+      if(b.classList) b.classList.toggle("on", on);
+      if(typeof b.setAttribute === "function") b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+  const notBox = ptqEl("ptqFuncNotation");
+  if(notBox && typeof notBox.querySelectorAll === "function"){
+    notBox.querySelectorAll("[data-notation]").forEach(b => {
+      const on = b.dataset.notation === notation;
+      if(b.classList) b.classList.toggle("on", on);
+      if(typeof b.setAttribute === "function") b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+  const hud = ptqEl("ptqChordHud");
+  if(hud && hud.classList){
+    hud.classList.toggle("no-sym", !showSym);
+    hud.classList.toggle("no-func", !showFunc);
+  }
+  const symGrp = ptqEl("ptqChordSymGrp");
+  if(symGrp) symGrp.hidden = !showSym;
+  if(!skipRender){
+    updateStageHud();
+    renderStageStaff();
+  }
 }
 
 function getStageAccPref(){
@@ -351,7 +525,10 @@ function syncPinnedStageMetrics(){
     if(typeof rootStyle.removeProperty === "function") rootStyle.removeProperty("--pinned-stage-h");
     return 0;
   }
-  const deckExpanded = !!(document.body && document.body.classList
+  const dockHidden = !!(document.body && document.body.classList
+    && typeof document.body.classList.contains === "function"
+    && document.body.classList.contains("dock-hidden"));
+  const deckExpanded = !dockHidden && !!(document.body && document.body.classList
     && typeof document.body.classList.contains === "function"
     && document.body.classList.contains("deck-expanded"));
   let h = 0;
@@ -362,7 +539,7 @@ function syncPinnedStageMetrics(){
       if(rect && isFinite(rect.height) && rect.height > 0) h = rect.height;
     }
   }
-  const finalH = Math.ceil(h > 0 ? h : (deckExpanded ? 37 : 178));
+  const finalH = Math.ceil(h > 0 ? h : (deckExpanded ? 37 : 212));
   if(typeof rootStyle.setProperty === "function"){
     rootStyle.setProperty("--pinned-stage-h", finalH + "px");
   }
@@ -380,6 +557,7 @@ function setStagePinned(pinned){
     ensureStageMidiBound();
     renderStageKeyboard();
     syncStageRackControls();
+    syncStageFuncControls(true);
     syncStageGuide();
     updateStageHud();
     renderStageMidiPorts();
@@ -399,6 +577,11 @@ function loadStagePrefs(){
     if(typeof state.stageKeys === "boolean") stage.showKeys = state.stageKeys;
     if(typeof state.stagePinned === "boolean") stage.pinned = state.stagePinned;
     if(state.accPref === "sharp" || state.accPref === "flat") stage.accPref = state.accPref;
+    if(typeof state.chordShowSymbol === "boolean") stage.chordShowSymbol = state.chordShowSymbol;
+    if(typeof state.chordShowFunc === "boolean") stage.chordShowFunc = state.chordShowFunc;
+    if(state.funcKeyMode === "major" || state.funcKeyMode === "minor") stage.funcKeyMode = state.funcKeyMode;
+    if(state.funcNotation === "tsd" || state.funcNotation === "roman") stage.funcNotation = state.funcNotation;
+    if(Number(state.trailMinNotes) === 3 || Number(state.trailMinNotes) === 1) stage.trailMinNotes = Number(state.trailMinNotes);
   }
   try{
     const sp = parseInt(localStorage.getItem("mlab-stage-span"), 10);
@@ -411,11 +594,26 @@ function loadStagePrefs(){
     if(pin === "0" || pin === "1") stage.pinned = pin === "1";
     const ap = localStorage.getItem("mlab-acc-pref");
     if(ap === "sharp" || ap === "flat") stage.accPref = ap;
+    const cs = localStorage.getItem("mlab-chord-show-symbol");
+    if(cs === "0" || cs === "1") stage.chordShowSymbol = cs === "1";
+    const cf = localStorage.getItem("mlab-chord-show-func");
+    if(cf === "0" || cf === "1") stage.chordShowFunc = cf === "1";
+    const fm = localStorage.getItem("mlab-func-key-mode");
+    if(fm === "major" || fm === "minor") stage.funcKeyMode = fm;
+    const fn = localStorage.getItem("mlab-func-notation");
+    if(fn === "tsd" || fn === "roman") stage.funcNotation = fn;
+    const tm = parseInt(localStorage.getItem("mlab-trail-min-notes"), 10);
+    if(tm === 1 || tm === 3) stage.trailMinNotes = tm;
     const sm = localStorage.getItem("mlab-stage-staff-mode");
     if(sm === "live" || sm === "trail") stage.staffMode = sm;
     const sk = localStorage.getItem("mlab-stage-staff-keysig");
     if(sk === "0" || sk === "1") stage.staffFollowKey = sk === "1";
   }catch(_){}
+  if(!stage.chordShowSymbol && !stage.chordShowFunc){
+    stage.chordShowSymbol = true;
+    if(typeof state !== "undefined" && state) state.chordShowSymbol = true;
+    saveStagePref("mlab-chord-show-symbol", "chordShowSymbol", true);
+  }
 }
 
 function saveStagePref(key, storeKey, val){
@@ -468,24 +666,137 @@ function syncKeyVisual(midi){
   }
 }
 
+function stageEscapeHtml(s){
+  if(typeof escapeHtml === "function") return escapeHtml(s);
+  return String(s == null ? "" : s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function getStageChordBehavior(){
+  return {
+    onsetMap: stage.onsetMap,
+    prevRootPc: stage.prevChordRootPc,
+    prevBassPc: stage.prevChordBassPc,
+    sustainedMidis: stage.sustainedMidis,
+  };
+}
+
+function collectStageChordCandidates(sp){
+  const list = [];
+  const seen = new Set();
+  const pushCand = c => {
+    if(!c || !c.symbol || seen.has(c.symbol)) return;
+    seen.add(c.symbol);
+    list.push(c);
+  };
+  if(sp && sp.id){
+    pushCand(sp.id);
+    if(Array.isArray(sp.id.alternates)){
+      for(const alt of sp.id.alternates) pushCand(alt);
+    }
+  }
+  return list;
+}
+
+function cycleStageChordAlt(){
+  if(!Array.isArray(stage.currentCandidates) || stage.currentCandidates.length < 2) return false;
+  stage.preferredAltIdx = (stage.preferredAltIdx + 1) % stage.currentCandidates.length;
+  updateStageHud();
+  renderStageStaff();
+  return true;
+}
+
+function analyzeStageHarmonyFunc(chordOrMidis, tonicPc, sp, midis){
+  if(typeof analyzeChordFunction !== "function") return null;
+  try{
+    let input = chordOrMidis;
+    if(chordOrMidis && typeof chordOrMidis === "object" && !Array.isArray(chordOrMidis)){
+      const pcs = Array.isArray(midis) && midis.length
+        ? Array.from(new Set(midis.map(m => ((Math.round(Number(m)) % 12) + 12) % 12)))
+        : (sp && Array.isArray(sp.notes) && sp.notes.length
+          ? Array.from(new Set(sp.notes.map(n => ((n.midi % 12) + 12) % 12)))
+          : null);
+      input = {
+        id: chordOrMidis,
+        notes: (sp && Array.isArray(sp.notes)) ? sp.notes : null,
+        pcs: pcs,
+      };
+    }
+    return analyzeChordFunction(input, tonicPc, {
+      keyMode: getStageFuncKeyMode(),
+      notation: getStageFuncNotation(),
+      accPref: getStageAccPref(),
+      prevChord: stage.prevHarmonyFunc || stage.prevChord,
+    });
+  }catch(_){
+    return null;
+  }
+}
+
 function updateStageHud(){
+  const hudEl = ptqEl("ptqChordHud");
+  const symGrpEl = ptqEl("ptqChordSymGrp");
   const symEl = ptqEl("ptqChordSym");
+  const altEl = ptqEl("ptqChordAlt");
   const metaEl = ptqEl("ptqChordMeta");
+  const funcEl = ptqEl("ptqChordFunc");
+  const funcMainEl = ptqEl("ptqFuncMain");
+  const funcNameEl = ptqEl("ptqFuncName");
+  const funcMultiEl = ptqEl("ptqFuncMulti");
   const capBtn = ptqEl("btnPtqCapture");
+  const showSym = getStageChordShowSymbol();
+  const showFunc = getStageChordShowFunc();
+  if(hudEl && hudEl.classList){
+    hudEl.classList.toggle("no-sym", !showSym);
+    hudEl.classList.toggle("no-func", !showFunc);
+  }
+  if(symGrpEl) symGrpEl.hidden = !showSym;
   const active = getStageActiveMidis();
   const mode = typeof activeMode === "function" ? activeMode() : null;
   const t = typeof tonicObj === "function" ? tonicObj() : {pc: 0, li: 0, acc: 0};
   const f = stageStaffFixedF(mode, t);
 
   if(!active.length){
+    if(stage.lastStableHarmonyFunc){
+      stage.prevHarmonyFunc = stage.lastStableHarmonyFunc;
+      stage.lastStableHarmonyFunc = null;
+      stage.lastStableActiveKey = "";
+    }
+    stage.lastActiveKey = "";
+    stage.preferredAltIdx = 0;
+    stage.currentCandidates = [];
     if(symEl){
+      symEl.hidden = !showSym;
       symEl.textContent = "弹奏或输入 MIDI…";
       if(symEl.classList) symEl.classList.add("idle");
+    }
+    if(altEl){
+      altEl.hidden = true;
+      altEl.textContent = "";
+    }
+    if(funcEl){
+      funcEl.hidden = !showFunc;
+      if(funcEl.dataset) funcEl.dataset.group = "";
+    }
+    if(funcMainEl){
+      funcMainEl.textContent = "—";
+      if(funcMainEl.dataset) funcMainEl.dataset.group = "";
+    }
+    if(funcNameEl) funcNameEl.textContent = "";
+    if(funcMultiEl){
+      funcMultiEl.hidden = true;
+      funcMultiEl.innerHTML = "";
     }
     if(metaEl){
       if(stage.lastChordMidis.length){
         const lastSp = stageSpellCollection(stage.lastChordMidis, mode, t, f, stage.staffFollowKey);
-        metaEl.textContent = `上次：${lastSp.noteStr} · 可直接点捕获`;
+        const lastLabel = (lastSp.id && lastSp.id.symbol)
+          ? lastSp.id.symbol
+          : (lastSp.notes.length <= 1 ? lastSp.noteStr : `${lastSp.notes.length} 音和声`);
+        metaEl.textContent = `上次：${lastLabel} · 可直接点捕获`;
       } else {
         metaEl.textContent = "鼠标滑奏 / 双排键盘 / 外接 MIDI 实时识别";
       }
@@ -494,25 +805,123 @@ function updateStageHud(){
     return null;
   }
 
+  const activeKey = active.join(",");
+  if(activeKey !== stage.lastActiveKey){
+    if(stage.lastStableHarmonyFunc && stage.lastStableActiveKey && stage.lastStableActiveKey !== activeKey){
+      stage.prevHarmonyFunc = stage.lastStableHarmonyFunc;
+    }
+    stage.lastActiveKey = activeKey;
+    stage.preferredAltIdx = 0;
+  }
+
   stage.lastChordMidis = active.slice();
-  const sp = stageSpellCollection(active, mode, t, f, stage.staffFollowKey);
-  const id = sp.id;
+  const behavior = getStageChordBehavior();
+  const sp = stageSpellCollection(active, mode, t, f, stage.staffFollowKey, behavior);
+  const candidates = collectStageChordCandidates(sp);
+  stage.currentCandidates = candidates;
+
+  const selIdx = candidates.length ? (stage.preferredAltIdx % candidates.length) : 0;
+  const displayId = candidates.length ? candidates[selIdx] : sp.id;
+  const nextAlt = candidates.length >= 2 ? candidates[(selIdx + 1) % candidates.length] : null;
+  const displaySymbol = (displayId && displayId.symbol) ? displayId.symbol : (sp.symbol || sp.noteStr);
+
   if(symEl){
-    symEl.textContent = sp.symbol || sp.noteStr;
+    symEl.hidden = !showSym;
+    symEl.textContent = displaySymbol;
     if(symEl.classList) symEl.classList.remove("idle");
   }
-  if(metaEl){
-    const parts = [];
-    if(id && id.degrees) parts.push(id.degrees);
-    if(id && id.label){
-      const segs = id.label.split(" · ");
-      if(segs[1]) parts.push(segs[1]);
+  if(altEl){
+    if(showSym && nextAlt && nextAlt.symbol && nextAlt.symbol !== displaySymbol){
+      altEl.hidden = false;
+      altEl.textContent = `亦作 ${nextAlt.symbol}`;
+      altEl.title = "点击切换主/备选和弦解释";
+    } else {
+      altEl.hidden = true;
+      altEl.textContent = "";
     }
-    if(sp.noteStr) parts.push(sp.noteStr);
-    metaEl.textContent = parts.join(" · ");
   }
+  if(metaEl){
+    let metaTxt = "";
+    if(displayId && displayId.label){
+      const segs = String(displayId.label).split(" · ");
+      metaTxt = segs[1] || "";
+    } else if(sp.notes.length === 1){
+      metaTxt = showSym ? "单音" : sp.noteStr;
+    } else {
+      metaTxt = `${sp.notes.length} 音集群`;
+    }
+    metaEl.textContent = metaTxt;
+  }
+
+  let latestFnRes = null;
+  if(showFunc){
+    const fnRes = analyzeStageHarmonyFunc(displayId || active, t.pc, sp, active);
+    latestFnRes = fnRes;
+    if(funcEl){
+      funcEl.hidden = false;
+      if(funcEl.dataset) funcEl.dataset.group = (fnRes && fnRes.primary && fnRes.primary.group) || "";
+    }
+    if(fnRes && fnRes.primary){
+      const p = fnRes.primary;
+      if(funcMainEl){
+        funcMainEl.innerHTML = p.displayHtml || stageEscapeHtml(p.display || "");
+        if(funcMainEl.dataset) funcMainEl.dataset.group = p.group || "";
+      }
+      if(funcNameEl){
+        funcNameEl.textContent = [p.cnName, p.resolveHint].filter(Boolean).join(" · ");
+      }
+      if(funcMultiEl){
+        const secs = Array.isArray(fnRes.secondary) ? fnRes.secondary.filter(Boolean) : [];
+        if(secs.length){
+          funcMultiEl.hidden = false;
+          funcMultiEl.innerHTML = secs.map(sec => {
+            const gAttr = stageEscapeHtml(sec.group || "");
+            const symHtml = sec.displayHtml || stageEscapeHtml(sec.display || "");
+            const cnPart = sec.cnName ? ` · ${stageEscapeHtml(sec.cnName)}` : "";
+            return `<span class="ptq-fchip" data-group="${gAttr}">兼 ${symHtml}${cnPart}</span>`;
+          }).join("");
+        } else {
+          funcMultiEl.hidden = true;
+          funcMultiEl.innerHTML = "";
+        }
+      }
+    } else {
+      if(funcMainEl){
+        funcMainEl.textContent = "—";
+        if(funcMainEl.dataset) funcMainEl.dataset.group = "";
+      }
+      if(funcNameEl){
+        funcNameEl.textContent = active.length < 3 ? "需 ≥3 音构成和弦功能" : "";
+      }
+      if(funcMultiEl){
+        funcMultiEl.hidden = true;
+        funcMultiEl.innerHTML = "";
+      }
+    }
+  } else {
+    if(funcEl) funcEl.hidden = true;
+    if(funcMultiEl){
+      funcMultiEl.hidden = true;
+      funcMultiEl.innerHTML = "";
+    }
+  }
+
+  // 当识别出稳定 >=3 不同音级和弦时更新前序根音/低音与和声功能
+  const distinctPcCount = new Set(active.map(m => ((m % 12) + 12) % 12)).size;
+  if(distinctPcCount >= 3 && displayId && isFinite(displayId.rootPc)){
+    stage.prevChordRootPc = ((displayId.rootPc % 12) + 12) % 12;
+    stage.prevChordBassPc = isFinite(displayId.bassPc)
+      ? (((displayId.bassPc % 12) + 12) % 12)
+      : (((active[0] % 12) + 12) % 12);
+    stage.prevChord = displayId;
+    if(latestFnRes && latestFnRes.primary){
+      stage.lastStableHarmonyFunc = latestFnRes;
+      stage.lastStableActiveKey = activeKey;
+    }
+  }
+
   if(capBtn) capBtn.disabled = false;
-  return id;
+  return displayId;
 }
 
 function stageNoteOn(midi, velocity, source, opts){
@@ -522,6 +931,7 @@ function stageNoteOn(midi, velocity, source, opts){
     ? Math.max(0.02, Math.min(1, Number(velocity)))
     : 0.8;
   const src = source || "pointer";
+  const alreadySounding = stage.heldBySource.has(m) || stage.sustainedMidis.has(m);
   let set = stage.heldBySource.get(m);
   if(!set){
     set = new Set();
@@ -530,6 +940,10 @@ function stageNoteOn(midi, velocity, source, opts){
   set.add(src);
   stage.sustainedMidis.delete(m);
   stage.velocities.set(m, vel);
+  const onsetTs = ptqNowMs(opts && isFinite(opts.now) ? opts.now : null);
+  if(!alreadySounding || !stage.onsetMap.has(m)){
+    stage.onsetMap.set(m, onsetTs);
+  }
 
   if(typeof liveNoteOn === "function"){
     const a4 = (typeof state !== "undefined" && state && state.a4) ? state.a4 : 440;
@@ -559,6 +973,7 @@ function stageNoteOff(midi, source, opts){
     } else {
       stage.sustainedMidis.delete(m);
       stage.velocities.delete(m);
+      stage.onsetMap.delete(m);
     }
     if(typeof liveNoteOff === "function"){
       liveNoteOff(m, opts || {});
@@ -585,7 +1000,10 @@ function setStageSustain(down, opts){
     const released = Array.from(stage.sustainedMidis);
     stage.sustainedMidis.clear();
     for(const m of released){
-      if(!stage.heldBySource.has(m)) stage.velocities.delete(m);
+      if(!stage.heldBySource.has(m)){
+        stage.velocities.delete(m);
+        stage.onsetMap.delete(m);
+      }
       syncKeyVisual(m);
     }
     updateStageHud();
@@ -605,6 +1023,7 @@ function stageAllNotesOff(opts){
   ]);
   stage.heldBySource.clear();
   stage.sustainedMidis.clear();
+  stage.onsetMap.clear();
   stage.velocities.clear();
   stage.kbdDownMidi.clear();
   if(typeof allLiveNotesOff === "function"){
@@ -684,18 +1103,21 @@ function spellStageMidi(midi, mode, tonic, fixedF, followKey){
   };
 }
 
-function stageSpellCollection(midis, mode, tonic, fixedF, followKey){
+function stageSpellCollection(midis, mode, tonic, fixedF, followKey, behavior){
   const pref = getStageAccPref();
   const useFollow = followKey !== undefined ? !!followKey : !!stage.staffFollowKey;
+  const beh = behavior !== undefined ? behavior : null;
   if(typeof spellChordCollection === "function"){
-    return spellChordCollection(midis, {
+    const opts = {
       tonicPc: tonic && isFinite(tonic.pc) ? tonic.pc : 0,
       mode: mode || null,
       tonic: tonic || null,
       fixedF: fixedF,
       followKey: useFollow,
       accPref: pref,
-    });
+    };
+    if(beh) opts.behavior = beh;
+    return spellChordCollection(midis, opts);
   }
   const uniq = Array.from(new Set(
     (Array.isArray(midis) ? midis : [])
@@ -710,7 +1132,9 @@ function stageSpellCollection(midis, mode, tonic, fixedF, followKey){
   const treble = notes.filter(n => n.midi >= 60);
   const bass = notes.filter(n => n.midi < 60);
   const tpc = tonic && isFinite(tonic.pc) ? tonic.pc : 0;
-  const id = typeof identifyChord === "function" ? identifyChord(uniq, tpc, {flat: pref !== "sharp"}) : null;
+  const idOpts = {flat: pref !== "sharp"};
+  if(beh) idOpts.behavior = beh;
+  const id = typeof identifyChord === "function" ? identifyChord(uniq, tpc, idOpts) : null;
   const noteStr = notes.map(n => n.name).join(" ");
   const compactSub = Array.from(new Set(notes.map(n => n.shortName || n.name))).join(" ");
   return {
@@ -771,23 +1195,62 @@ function recomputeStageTrailSpelling(){
   }
 }
 
-function recordStageStaffTrail(midi, nowMs){
-  const m = Math.round(Number(midi));
-  if(!isFinite(m) || m < 0 || m > 127) return;
+function recordStageStaffTrail(midiOrMidis, nowMs){
+  const incoming = Array.isArray(midiOrMidis)
+    ? Array.from(new Set(midiOrMidis.map(n => Math.round(Number(n))).filter(n => isFinite(n) && n >= 0 && n <= 127))).sort((a, b) => a - b)
+    : (() => {
+        const m = Math.round(Number(midiOrMidis));
+        return (isFinite(m) && m >= 0 && m <= 127) ? [m] : [];
+      })();
+  if(!incoming.length) return;
   const now = isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
   const mode = typeof activeMode === "function" ? activeMode() : null;
   const tonic = typeof tonicObj === "function" ? tonicObj() : {pc: 0, li: 0, acc: 0};
   const f = stageStaffFixedF(mode, tonic);
+  const minNotes = getStageTrailMinNotes();
   const last = stage.staffTrail.length ? stage.staffTrail[stage.staffTrail.length - 1] : null;
+  const inSet = new Set(incoming);
   const anyPrevActive = !!(last && last.midis.some(pm =>
-    pm !== m && (stage.heldBySource.has(pm) || stage.sustainedMidis.has(pm))
+    !inSet.has(pm) && (stage.heldBySource.has(pm) || stage.sustainedMidis.has(pm))
   ));
 
-  if(last && (now - last.ts) <= PTQ_STAFF_MERGE_MS && anyPrevActive){
-    if(last.midis.indexOf(m) < 0){
-      last.midis.push(m);
-      last.midis.sort((a, b) => a - b);
+  if(minNotes >= 3){
+    const activeSet = new Set(getStageActiveMidis());
+    for(const m of incoming) activeSet.add(m);
+    const candMidis = Array.from(activeSet).sort((a, b) => a - b);
+    const distinctPcs = new Set(candMidis.map(n => ((n % 12) + 12) % 12)).size;
+    if(distinctPcs < minNotes) return;
+
+    if(last && (now - last.ts) <= PTQ_STAFF_MERGE_MS && anyPrevActive){
+      const merged = Array.from(new Set(last.midis.concat(candMidis))).sort((a, b) => a - b);
+      last.midis = merged;
+      last.ts = now;
+      const meta = stageStaffChordMeta(last.midis, tonic, mode, f);
+      last.label = meta.label;
+      last.sub = meta.sub;
+      last.compactSub = meta.compactSub;
+      return;
     }
+
+    const meta = stageStaffChordMeta(candMidis, tonic, mode, f);
+    stage.staffTrail.push({
+      midis: candMidis,
+      label: meta.label,
+      sub: meta.sub,
+      compactSub: meta.compactSub,
+      ts: now,
+    });
+    while(stage.staffTrail.length > PTQ_STAFF_TRAIL_MAX){
+      stage.staffTrail.shift();
+    }
+    return;
+  }
+
+  if(last && (now - last.ts) <= PTQ_STAFF_MERGE_MS && anyPrevActive){
+    for(const m of incoming){
+      if(last.midis.indexOf(m) < 0) last.midis.push(m);
+    }
+    last.midis.sort((a, b) => a - b);
     last.ts = now;
     const meta = stageStaffChordMeta(last.midis, tonic, mode, f);
     last.label = meta.label;
@@ -796,9 +1259,9 @@ function recordStageStaffTrail(midi, nowMs){
     return;
   }
 
-  const meta = stageStaffChordMeta([m], tonic, mode, f);
+  const meta = stageStaffChordMeta(incoming, tonic, mode, f);
   stage.staffTrail.push({
-    midis: [m],
+    midis: incoming.slice(),
     label: meta.label,
     sub: meta.sub,
     compactSub: meta.compactSub,
@@ -841,11 +1304,29 @@ function syncStageStaffControls(f, mode, tonic){
     if(ksBtn.classList) ksBtn.classList.toggle("on", !!stage.staffFollowKey);
     if(typeof ksBtn.setAttribute === "function") ksBtn.setAttribute("aria-pressed", stage.staffFollowKey ? "true" : "false");
   }
+  const min3Btn = ptqEl("btnPtqTrailMin3");
+  if(min3Btn){
+    const min3On = getStageTrailMinNotes() >= 3;
+    if(min3Btn.classList) min3Btn.classList.toggle("on", min3On);
+    if(typeof min3Btn.setAttribute === "function") min3Btn.setAttribute("aria-pressed", min3On ? "true" : "false");
+    min3Btn.textContent = "仅≥3音";
+  }
   const clrBtn = ptqEl("btnPtqStaffClear");
   if(clrBtn){
     clrBtn.hidden = stage.staffMode !== "trail" || stage.staffTrail.length === 0;
   }
   syncStageAccPrefUI();
+}
+
+function stageStaffFuncBadge(chordOrMidis, tonicPc, sp, midis){
+  if(!getStageChordShowFunc() || typeof analyzeChordFunction !== "function") return {text: "", group: ""};
+  const fnRes = analyzeStageHarmonyFunc(chordOrMidis, tonicPc, sp, midis);
+  if(!fnRes || !fnRes.primary) return {text: "", group: ""};
+  const notation = getStageFuncNotation();
+  const txt = typeof formatHarmonyFuncShort === "function"
+    ? formatHarmonyFuncShort(fnRes, notation)
+    : (fnRes.primary.display || "");
+  return {text: txt || "", group: fnRes.primary.group || ""};
 }
 
 function renderStageStaff(){
@@ -857,6 +1338,7 @@ function renderStageStaff(){
   const mode = typeof activeMode === "function" ? activeMode() : null;
   const tonic = typeof tonicObj === "function" ? tonicObj() : {pc: 0, li: 0, acc: 0};
   const f = stageStaffFixedF(mode, tonic);
+  const showSym = getStageChordShowSymbol();
   syncStageStaffControls(f, mode, tonic);
 
   const emptyEl = ptqEl("ptqStaffEmpty");
@@ -880,10 +1362,13 @@ function renderStageStaff(){
         const trailSub = sp.notes.length <= 1
           ? sp.noteStr
           : Array.from(new Set(sp.notes.map(n => n.shortName || n.name))).join(" · ");
+        const fnBadge = stageStaffFuncBadge(sp.id || item.midis, tonic.pc, sp, item.midis);
         trebleGroups.push({
           notes: sp.treble,
           midis: sp.treble.map(n => n.midi),
-          label: sp.symbol || item.label || "",
+          label: showSym ? (sp.symbol || item.label || "") : "",
+          func: fnBadge.text,
+          funcGroup: fnBadge.group,
           sub: "",
           hi: isLast,
           active: isLast,
@@ -911,13 +1396,19 @@ function renderStageStaff(){
         bassGroups.push(mkEmpty());
       }
     } else {
-      const sp = stageSpellCollection(active, mode, tonic, f, stage.staffFollowKey);
+      const sp = stageSpellCollection(active, mode, tonic, f, stage.staffFollowKey, getStageChordBehavior());
+      const cands = collectStageChordCandidates(sp);
+      const selCand = cands.length ? cands[stage.preferredAltIdx % cands.length] : sp.id;
+      const liveLabel = showSym ? ((selCand && selCand.symbol) || sp.symbol || sp.noteStr) : "";
+      const fnBadge = stageStaffFuncBadge(selCand || active, tonic.pc, sp, active);
       const liveSub = sp.notes.map(n => n.name).join(" · ");
       trebleGroups.push(mkEmpty());
       trebleGroups.push({
         notes: sp.treble,
         midis: sp.treble.map(n => n.midi),
-        label: sp.symbol || sp.noteStr,
+        label: liveLabel,
+        func: fnBadge.text,
+        funcGroup: fnBadge.group,
         sub: "",
         active: true,
       });
@@ -1428,7 +1919,27 @@ function wireStageOnce(){
   const capBtn = ptqEl("btnPtqCapture");
   if(capBtn) capBtn.addEventListener("click", () => stageCaptureToDeck());
 
-  // 实时五线谱模式切换、调号跟随与清空连奏轨迹
+  // 和弦符号 / 和弦功能不互斥双开关、大小调快切、TSD/级数快切与备选和弦切换
+  const showSymBtn = ptqEl("btnPtqShowSym");
+  if(showSymBtn) showSymBtn.addEventListener("click", () => setStageChordShowSymbol(!getStageChordShowSymbol()));
+  const showFuncBtn = ptqEl("btnPtqShowFunc");
+  if(showFuncBtn) showFuncBtn.addEventListener("click", () => setStageChordShowFunc(!getStageChordShowFunc()));
+  const altBtn = ptqEl("ptqChordAlt");
+  if(altBtn) altBtn.addEventListener("click", () => cycleStageChordAlt());
+  const funcModeBox = ptqEl("ptqFuncMode");
+  if(funcModeBox && typeof funcModeBox.querySelectorAll === "function"){
+    funcModeBox.querySelectorAll("[data-mode]").forEach(btn => {
+      btn.addEventListener("click", () => setStageFuncKeyMode(btn.dataset.mode));
+    });
+  }
+  const funcNotBox = ptqEl("ptqFuncNotation");
+  if(funcNotBox && typeof funcNotBox.querySelectorAll === "function"){
+    funcNotBox.querySelectorAll("[data-notation]").forEach(btn => {
+      btn.addEventListener("click", () => setStageFuncNotation(btn.dataset.notation));
+    });
+  }
+
+  // 实时五线谱模式切换、调号跟随、仅>=3音过滤与清空连奏轨迹
   const staffModeBox = ptqEl("ptqStaffMode");
   if(staffModeBox && typeof staffModeBox.querySelectorAll === "function"){
     staffModeBox.querySelectorAll("[data-mode]").forEach(btn => {
@@ -1448,6 +1959,10 @@ function wireStageOnce(){
     recomputeStageTrailSpelling();
     updateStageHud();
     renderStageStaff();
+  });
+  const min3Btn = ptqEl("btnPtqTrailMin3");
+  if(min3Btn) min3Btn.addEventListener("click", () => {
+    setStageTrailMinNotes(getStageTrailMinNotes() >= 3 ? 1 : 3);
   });
   const staffClrBtn = ptqEl("btnPtqStaffClear");
   if(staffClrBtn) staffClrBtn.addEventListener("click", () => clearStageStaffTrail());
@@ -1602,6 +2117,7 @@ function renderPianoStage(){
   syncStagePinUI();
   renderStageKeyboard();
   syncStageRackControls();
+  syncStageFuncControls(true);
   syncStageGuide();
   updateStageHud();
   renderStageStaff();
@@ -1611,7 +2127,9 @@ function renderPianoStage(){
 
 function syncPianoStageTheme(){
   syncStageRackControls();
+  syncStageFuncControls(true);
   syncStageGuide();
+  updateStageHud();
   renderStageStaff();
   syncPinnedStageMetrics();
 }

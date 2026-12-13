@@ -113,7 +113,7 @@ function load(tonicIdx, stateStub, extraCode){
   const code = SHIM.replaceAll("__TONIC__", String(tonicIdx))
     + (extraCode || "")
     + FILES.map(f => readFileSync(join(jsDir, f), "utf8")).join("\n")
-    + "\nreturn {deck, deckMidis, deckTimeline, slotDur, slotMode, slotVoicing, deckStaffGroups, deckSatbAudit, buildDeckSatbLinks, renderSatbFixes, applySatbFix, toggleSlotLock, loadDeck, saveDeck, renderDeck, deckAddEx, deckAddDeg, deckCaptureMidis, deckExpand, playDeck, pauseDeck, resumeDeck, stopDeck, toggleDeckMetronome, setDeckBpmLive, buildMusicXmlDeck, __getEl, document, TONICS, LETTERS};";
+    + "\nreturn {deck, deckMidis, deckTimeline, slotDur, slotMode, slotVoicing, deckStaffGroups, deckSatbAudit, buildDeckSatbLinks, renderSatbFixes, applySatbFix, toggleSlotLock, loadDeck, saveDeck, renderDeck, deckAddEx, deckAddDeg, deckCaptureMidis, deckExpand, setDockHidden, playDeck, pauseDeck, resumeDeck, stopDeck, toggleDeckMetronome, setDeckBpmLive, buildMusicXmlDeck, __getEl, document, TONICS, LETTERS};";
   const factory = new Function("state", code);
   return factory(stateStub || { voicing: "7", oct: 0, a4: 440, inv: 0, spread: "close", A: "ion", tone: tonicIdx });
 }
@@ -583,4 +583,55 @@ test("进行台：#btnDockStagePin 联动 setStagePinned 并同步激活态", ()
   assert.equal(btn.classList.contains("on"), false);
   assert.equal(btn.getAttribute("aria-pressed"), "false");
   void pinnedState;
+});
+
+test("进行台：setDockHidden 彻底隐藏、自动收起抽屉、联动指标与隐藏态捕获角标刷新", () => {
+  const metricsShim = `
+    let __metricsCalls = 0;
+    function syncPinnedStageMetrics(){ __metricsCalls++; return __metricsCalls; }
+  `;
+  const st = { voicing: "7", oct: 0, a4: 440, inv: 0, spread: "close", A: "ion", tone: CI, dockHidden: false };
+  const ML = load(CI, st, metricsShim);
+
+  // 先展开抽屉，再彻底隐藏：应自动收起抽屉并同步 body.dock-hidden / #btnTopDock / #dockRecallFab
+  ML.deckExpand(true);
+  assert.equal(ML.deck.expanded, true);
+  assert.equal(ML.setDockHidden(true), true);
+  assert.equal(ML.deck.expanded, false, "隐藏进行台应自动收起已展开的抽屉");
+  assert.equal(ML.document.body.classList.contains("deck-expanded"), false);
+  assert.equal(ML.document.body.classList.contains("dock-hidden"), true);
+  assert.equal(st.dockHidden, true);
+  assert.equal(ML.__getEl("btnTopDock").getAttribute("aria-pressed"), "false");
+  assert.equal(ML.__getEl("btnTopDock").classList.contains("on"), false);
+  assert.equal(ML.__getEl("dockRecallFab").hidden, false, "隐藏态应显示右下角召回浮标");
+  assert.equal(ML.__getEl("deckDock").getAttribute("aria-hidden"), "true");
+
+  // 隐藏态捕获和弦：正常写入并同步刷新 #deckBadge / #topDockCnt / #fabDockCnt
+  ML.deck.slots = new Array(8).fill(null);
+  assert.equal(ML.deckCaptureMidis([60, 64, 67]), true);
+  assert.equal(ML.__getEl("deckBadge").textContent, "1");
+  assert.equal(ML.__getEl("topDockCnt").textContent, "1");
+  assert.equal(ML.__getEl("topDockCnt").hidden, false);
+  assert.equal(ML.__getEl("fabDockCnt").textContent, "1");
+  assert.equal(ML.__getEl("fabDockCnt").hidden, false);
+
+  // 召回进行台
+  assert.equal(ML.setDockHidden(false), false);
+  assert.equal(ML.document.body.classList.contains("dock-hidden"), false);
+  assert.equal(st.dockHidden, false);
+  assert.equal(ML.__getEl("btnTopDock").getAttribute("aria-pressed"), "true");
+  assert.equal(ML.__getEl("btnTopDock").classList.contains("on"), true);
+  assert.equal(ML.__getEl("dockRecallFab").hidden, true, "恢复显示后应隐藏右下角召回浮标");
+
+  // #btnDockHide 点击应触发隐藏
+  const hideBtn = ML.__getEl("btnDockHide");
+  assert.equal(typeof hideBtn.onclick, "function", "#btnDockHide 应绑定点击事件");
+  hideBtn.onclick();
+  assert.equal(ML.deck.hidden, true);
+  assert.equal(ML.document.body.classList.contains("dock-hidden"), true);
+
+  // 隐藏态直接调用 deckExpand(true) 应自动取消隐藏并展开
+  assert.equal(ML.deckExpand(true), true);
+  assert.equal(ML.deck.hidden, false);
+  assert.equal(ML.document.body.classList.contains("dock-hidden"), false);
 });

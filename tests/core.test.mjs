@@ -828,3 +828,219 @@ test("spellChordCollection：Tension 和弦符号与音级度数 1-to-1 强锁�
     assert.ok(distinctLetters(cAddS11));
   }
 });
+
+/* ---------------- v2.2 高叠/omit3/sus/斜杠词典与弹奏行为优先级回归 ---------------- */
+
+test("identifyChord：补齐高叠/omit3/sus4/no5/7(b5)全量构型并保护经典转位", () => {
+  const sym = (midis, tonic = 0, opts) => ML.identifyChord(midis, tonic, opts).symbol;
+
+  // 13sus4 及省5/省9变体
+  assert.equal(sym([48, 55, 58, 62, 65, 69]), "C13sus4");           // 0,2,5,7,9,10
+  assert.equal(sym([48, 58, 62, 65, 69]), "C13sus4");               // 0,2,5,9,10 (省5, C3-Bb3 根七骨架)
+  assert.equal(sym([48, 55, 58, 65, 69]), "C13sus4");               // 0,5,7,9,10 (省9)
+  assert.equal(sym([48, 58, 65, 69]), "C13sus4(no5)");              // 0,5,9,10 (省5省9)
+
+  // 13(omit3) 及省5/省9变体、13(#11,omit3)、13b9sus4、13(b9,omit3)
+  assert.equal(sym([48, 55, 58, 62, 69]), "C13(omit3)");            // 0,2,7,9,10
+  assert.equal(sym([48, 58, 62, 69]), "C13(omit3)");                // 0,2,9,10
+  assert.equal(sym([48, 55, 58, 69]), "C13(omit3)");                // 0,7,9,10
+  assert.equal(sym([48, 55, 58, 62, 66, 69]), "C13(#11,omit3)");    // 0,2,6,7,9,10
+  assert.equal(sym([48, 55, 58, 61, 65, 69]), "C13b9sus4");         // 0,1,5,7,9,10
+  assert.equal(sym([48, 55, 58, 61, 69]), "C13(b9,omit3)");         // 0,1,7,9,10
+
+  // 9sus4 / 9(omit3) / 7sus4(b9) / 7(omit3) / maj7(omit3) / 7(no5) / 7(b5)
+  assert.equal(sym([48, 55, 58, 62, 65]), "C9sus4");                // 0,2,5,7,10
+  assert.equal(sym([48, 58, 62, 65]), "C9sus4");                    // 0,2,5,10 (省5)
+  assert.equal(sym([48, 55, 58, 62]), "C9(omit3)");                 // 0,2,7,10
+  assert.equal(sym([48, 55, 58, 61, 65]), "C7sus4(b9)");            // 0,1,5,7,10
+  assert.equal(sym([48, 58, 61, 65, 68]), "C7sus4(b9)");            // 0,1,5,8,10 (Bbm7/C)
+  assert.equal(sym([48, 55, 58]), "C7(omit3)");                     // 0,7,10
+  assert.equal(sym([48, 55, 59]), "Cmaj7(omit3)");                  // 0,7,11
+  assert.equal(sym([56, 60, 66], 0, { flat: true }), "Ab7(no5)");   // It+6 (0,4,10)
+  assert.equal(sym([56, 60, 62, 66], 0, { flat: true }), "Ab7(b5)");// Fr+6 (0,4,6,10)
+
+  // maj13sus4 / maj13(omit3) / maj9sus4 / maj9(omit3) / maj13(#11,omit3)
+  assert.equal(sym([48, 55, 59, 62, 65, 69]), "Cmaj13sus4");        // 0,2,5,7,9,11
+  assert.equal(sym([48, 55, 59, 62, 69]), "Cmaj13(omit3)");         // 0,2,7,9,11
+  assert.equal(sym([48, 55, 59, 62, 65]), "Cmaj9sus4");             // 0,2,5,7,11
+  assert.equal(sym([48, 55, 59, 62]), "Cmaj9(omit3)");              // 0,2,7,11
+  assert.equal(sym([48, 55, 59, 62, 66, 69]), "Cmaj13(#11,omit3)"); // 0,2,6,7,9,11
+
+  // 6/9(omit3) / 6/9(#11,omit3) / 6(omit3) 与完整 11/13/m13/maj13
+  assert.equal(sym([48, 55, 62, 69]), "C6/9(omit3)");               // 0,2,7,9
+  assert.equal(sym([48, 55, 62, 66, 69]), "C6/9(#11,omit3)");       // 0,2,6,7,9
+  assert.equal(sym([48, 55, 57]), "C6(omit3)");                     // 0,7,9
+  assert.equal(sym([48, 52, 55, 58, 62, 65]), "C11");               // 0,2,4,5,7,10
+  assert.equal(sym([48, 52, 55, 58, 62, 65, 69]), "C13");           // 0,2,4,5,7,9,10
+  assert.equal(sym([48, 51, 55, 58, 62, 65, 69]), "Cm13");          // 0,2,3,5,7,9,10
+  assert.equal(sym([48, 52, 55, 59, 62, 66, 69]), "Cmaj13(#11)");   // 0,2,4,6,7,9,11
+
+  // 经典合法转位不被低音非张力惩罚误伤
+  assert.equal(sym([64, 67, 72]), "C/E");
+  assert.equal(sym([67, 72, 76]), "C/G");
+  assert.equal(sym([58, 60, 63, 67]), "Cm7/Bb");
+  assert.equal(sym([53, 55, 59, 62]), "G7/F");
+});
+
+test("identifyChord：高叠/omit3/斜杠等价族默认主次与 alternates 完备", () => {
+  const checkPair = (midis, wantPrimary, wantAlt) => {
+    const r = ML.identifyChord(midis, 0);
+    assert.equal(r.symbol, wantPrimary, `主和弦应为 ${wantPrimary}，实际 ${r.symbol}`);
+    assert.ok(Array.isArray(r.alternates) && r.alternates.length >= 1 && r.alternates.length <= 3,
+      `${wantPrimary} 应提供 1–3 个 alternates`);
+    const altSyms = r.alternates.map(a => a.symbol);
+    assert.equal(new Set([r.symbol, ...altSyms]).size, altSyms.length + 1, "alternates 符号必须与主符号去重");
+    assert.ok(altSyms.includes(wantAlt), `${wantPrimary} 的 alternates(${altSyms.join(",")}) 应包含 ${wantAlt}`);
+  };
+
+  checkPair([48, 55, 58, 62, 65, 69], "C13sus4", "Gm11/C");
+  checkPair([48, 55, 58, 62, 65], "C9sus4", "Gm7/C");
+  checkPair([48, 55, 58, 62], "C9(omit3)", "Gm/C");
+  checkPair([48, 55, 59, 62], "Cmaj9(omit3)", "G/C");
+  checkPair([48, 58, 62, 65, 69], "C13sus4", "Bbmaj7/C");
+  checkPair([48, 58, 61, 65, 68], "C7sus4(b9)", "Bbm7/C");
+  checkPair([48, 55, 62, 69], "C6/9(omit3)", "D7sus4/C");
+  checkPair([57, 60, 64, 67], "Am7", "C6/A");
+  checkPair([41, 57, 60, 64, 67], "Fmaj9", "Am7/F");
+});
+
+test("identifyChord & spellChordCollection：5+ 种弹奏行为驱动优先级与 rootSource", () => {
+  // 1. 同时齐奏 + 低音五度/根七骨架（bass-shell）
+  const shell5 = ML.identifyChord([48, 55, 58, 62, 65, 69], 0);
+  assert.equal(shell5.symbol, "C13sus4");
+  assert.equal(shell5.rootSource, "bass-shell");
+  assert.equal(shell5.alternates[0].symbol, "Gm11/C");
+
+  const shell7 = ML.identifyChord([48, 58, 62, 65, 69], 0);
+  assert.equal(shell7.symbol, "C13sus4");
+  assert.equal(shell7.rootSource, "bass-shell");
+
+  // 2. 宽距孤立低音 + 上层紧凑原位和弦（upper-slash）
+  const wideGm = ML.identifyChord([36, 67, 70, 74], 0);
+  assert.equal(wideGm.symbol, "Gm/C");
+  assert.equal(wideGm.rootSource, "upper-slash");
+  assert.equal(wideGm.alternates[0].symbol, "C9(omit3)");
+
+  const wideGm7 = ML.identifyChord([36, 67, 70, 74, 77], 0);
+  assert.equal(wideGm7.symbol, "Gm7/C");
+  assert.equal(wideGm7.rootSource, "upper-slash");
+  assert.equal(wideGm7.alternates[0].symbol, "C9sus4");
+
+  const wideGm9 = ML.identifyChord([36, 55, 58, 62, 65, 69], 0);
+  assert.equal(wideGm9.symbol, "Gm9/C");
+  assert.equal(wideGm9.rootSource, "upper-slash");
+  assert.ok(wideGm9.alternates.some(a => a.symbol === "C13sus4"));
+
+  const wideG = ML.identifyChord([36, 67, 71, 74], 0);
+  assert.equal(wideG.symbol, "G/C");
+  assert.equal(wideG.rootSource, "upper-slash");
+  assert.equal(wideG.alternates[0].symbol, "Cmaj9(omit3)");
+
+  const wideBbmaj7 = ML.identifyChord([36, 58, 62, 65, 69], 0);
+  assert.equal(wideBbmaj7.symbol, "Bbmaj7/C");
+  assert.equal(wideBbmaj7.rootSource, "upper-slash");
+  assert.equal(wideBbmaj7.alternates[0].symbol, "C13sus4");
+
+  // 3. 先低音后上声部 / 自下而上琶音（temporal-bass）
+  const bassFirst = ML.identifyChord([36, 67, 70, 74], 0, {
+    behavior: { onsetMap: new Map([[36, 100], [67, 190], [70, 195], [74, 200]]) }
+  });
+  assert.equal(bassFirst.symbol, "C9(omit3)");
+  assert.equal(bassFirst.rootSource, "temporal-bass");
+  assert.equal(bassFirst.alternates[0].symbol, "Gm/C");
+
+  const upArp = ML.identifyChord([36, 55, 58, 62, 65, 69], 0, {
+    behavior: { onsetMap: { 36: 100, 55: 130, 58: 160, 62: 190, 65: 220, 69: 250 } }
+  });
+  assert.equal(upArp.symbol, "C13sus4");
+  assert.equal(upArp.rootSource, "temporal-bass");
+
+  // 4. 先上声部后低音（temporal-upper）：即使原本低音骨架强，也翻转上声部根音为第一优先
+  const upperFirstGm9 = ML.identifyChord([48, 55, 58, 62, 65, 69], 0, {
+    behavior: { onsetMap: new Map([[55, 100], [58, 102], [62, 104], [65, 106], [69, 108], [48, 220]]) }
+  });
+  assert.equal(upperFirstGm9.symbol, "Gm9/C");
+  assert.equal(upperFirstGm9.rootSource, "temporal-upper");
+  assert.equal(upperFirstGm9.alternates[0].symbol, "C13sus4");
+
+  const upperFirstAm7 = ML.identifyChord([41, 57, 60, 64, 67], 0, {
+    behavior: { onsetMap: new Map([[57, 100], [60, 105], [64, 108], [67, 110], [41, 210]]) }
+  });
+  assert.equal(upperFirstAm7.symbol, "Am7/F");
+  assert.equal(upperFirstAm7.rootSource, "temporal-upper");
+  assert.equal(upperFirstAm7.alternates[0].symbol, "Fmaj9");
+
+  const upperFirstGm = ML.identifyChord([48, 55, 58, 62], 0, {
+    behavior: { onsetMap: { 55: 50, 58: 52, 62: 55, 48: 160 } }
+  });
+  assert.equal(upperFirstGm.symbol, "Gm/C");
+  assert.equal(upperFirstGm.rootSource, "temporal-upper");
+  assert.equal(upperFirstGm.alternates[0].symbol, "C9(omit3)");
+
+  // 5. 前序和弦延续（continuity）：C9sus4 加 A4 保持 C13sus4；Gm9 移低音至 C 翻转 Gm9/C；C → Am7 不误伤
+  const contC = ML.identifyChord([48, 55, 58, 62, 65, 69], 0, {
+    behavior: { prevRootPc: 0, prevBassPc: 0 }
+  });
+  assert.equal(contC.symbol, "C13sus4");
+  assert.equal(contC.rootSource, "continuity");
+
+  const contGm = ML.identifyChord([48, 55, 58, 62, 65, 69], 0, {
+    behavior: { prevRootPc: 7, prevBassPc: 7 }
+  });
+  assert.equal(contGm.symbol, "Gm9/C");
+  assert.equal(contGm.rootSource, "continuity");
+  assert.equal(contGm.alternates[0].symbol, "C13sus4");
+
+  const progCtoAm7 = ML.identifyChord([45, 60, 64, 67], 0, {
+    behavior: { prevRootPc: 0, prevBassPc: 0 }
+  });
+  assert.equal(progCtoAm7.symbol, "Am7");
+
+  // 6. spellChordCollection 透传 opts.behavior 且保持拼写与 alternates 一致
+  const spDefault = ML.spellChordCollection([48, 55, 58, 62, 65, 69], { accPref: "flat", tonicPc: 0 });
+  assert.equal(spDefault.symbol, "C13sus4");
+  assert.equal(spDefault.id.rootSource, "bass-shell");
+  assert.equal(spDefault.id.alternates[0].symbol, "Gm11/C");
+  assert.deepEqual(spDefault.notes.map(n => n.shortName), ["C", "G", "B♭", "D", "F", "A"]);
+
+  const spUpperFirst = ML.spellChordCollection([48, 55, 58, 62, 65, 69], {
+    accPref: "flat",
+    tonicPc: 0,
+    behavior: { onsetMap: new Map([[55, 100], [58, 102], [62, 104], [65, 106], [69, 108], [48, 220]]) }
+  });
+  assert.equal(spUpperFirst.symbol, "Gm9/C");
+  assert.equal(spUpperFirst.id.symbol, "Gm9/C");
+  assert.equal(spUpperFirst.id.rootSource, "temporal-upper");
+  assert.equal(spUpperFirst.id.alternates[0].symbol, "C13sus4");
+  assert.deepEqual(spUpperFirst.notes.map(n => n.shortName), ["C", "G", "B♭", "D", "F", "A"]);
+});
+
+test("identifyChord：开放双手第三转位七和弦不被 upperCand 剥离七音，且原位完整七和弦无 dim/m 噪声备选", () => {
+  // 双手开放排列第三转位七和弦（d01 >= 9）：严禁退化为 G/F、Dm/C、C/B、C/Bb、Bdim/A
+  const invCases = [
+    [[41, 55, 59, 62], "G7/F", "dom7"],
+    [[48, 62, 65, 69], "Dm7/C", "m7"],
+    [[47, 60, 64, 67], "Cmaj7/B", "maj7"],
+    [[46, 60, 64, 67], "C7/Bb", "dom7"],
+    [[45, 59, 62, 65], "Bm7b5/A", "half-dim7"],
+  ];
+  for (const [midis, wantSym, wantQual] of invCases) {
+    const r = ML.identifyChord(midis, 0);
+    assert.equal(r.symbol, wantSym, `[${midis}] 应识别为 ${wantSym}，实际 ${r.symbol}`);
+    assert.equal(r.quality, wantQual);
+    assert.equal(r.inversion, 3);
+    assert.equal(r.rootSource, "inversion");
+  }
+
+  // 原位完整 4 音七和弦：不出现上层 3-5-7 减三/小三噪声备选
+  for (const [midis, wantSym] of [
+    [[50, 54, 57, 60], "D7"],
+    [[56, 60, 63, 66], "Ab7"],
+    [[43, 47, 50, 53], "G7"],
+    [[48, 52, 55, 59], "Cmaj7"],
+  ]) {
+    const r = ML.identifyChord(midis, 0);
+    assert.equal(r.symbol, wantSym);
+    assert.deepEqual(r.alternates, [], `${wantSym} 原位完整七和弦不应产生噪声备选：${r.alternates.map(a => a.symbol).join(",")}`);
+  }
+});
