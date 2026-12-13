@@ -98,24 +98,27 @@ if (!pkg.ok) { console.error(pkg.out); fail("打包失败（退出码 " + pkg.co
 for (const line of pkg.out.split("\n")) {
   if (/^·|^zip/.test(line)) say("  " + line.replace(/^·\s*/, ""));
 }
-const distZip = path.join(HERE, "packaging-webview2", `幻歌鸟调色盘-${version}-win-x64-webview2.zip`);
+const pkgPrefix = `幻歌鸟调色盘-Gengoetori-Palette-${version}`;
+const distZip = path.join(HERE, "packaging-webview2", `${pkgPrefix}-win-x64-webview2.zip`);
 if (!fs.existsSync(distZip)) fail("打包失败：找不到 zip\n" + pkg.out);
 
 /* ---------- 4. 归位到 release/ ---------- */
 say("· 归位到 release/");
 const releaseDir = path.join(HERE, "release");
 fs.mkdirSync(releaseDir, { recursive: true });
-const outName = `幻歌鸟调色盘-${version}-win-x64.zip`;
+const outName = `${pkgPrefix}-win-x64.zip`;
 const outPath = path.join(releaseDir, outName);
 fs.copyFileSync(distZip, outPath);
 
 const buf = fs.readFileSync(outPath);
 const sha = crypto.createHash("sha256").update(buf).digest("hex");
 
-/* ---------- 4b. 纯网页版 zip（index.html + 字体 + 图标） ---------- */
+/* ---------- 4b. 纯网页版 zip（外层嵌套一层同名文件夹，含 index.html + 字体 + 图标） ---------- */
 say("· 打纯网页版 zip");
-const webStage = path.join(os.tmpdir(), "gengoetori-web-" + version);
-fs.rmSync(webStage, { recursive: true, force: true });
+const webFolderName = `${pkgPrefix}-web`;
+const webStageParent = path.join(os.tmpdir(), "gengoetori-web-" + version);
+const webStage = path.join(webStageParent, webFolderName);
+fs.rmSync(webStageParent, { recursive: true, force: true });
 fs.mkdirSync(webStage, { recursive: true });
 for (const f of ["index.html", "LICENSE"]) fs.copyFileSync(path.join(HERE, f), path.join(webStage, f));
 const soundfontsDir = path.join(HERE, "assets", "soundfonts");
@@ -132,18 +135,29 @@ for (const d of ["assets", "fonts"]) {
     }
   });
 }
-const webName = `幻歌鸟调色盘-${version}-web.zip`;
+const webName = `${webFolderName}.zip`;
 const webPath = path.join(releaseDir, webName);
 fs.rmSync(webPath, { force: true });
-if (process.platform === "win32") {
-  execFileSync(
-    "powershell",
-    ["-NoProfile", "-Command",
-      "Get-ChildItem -LiteralPath $env:ZIP_SRC -Force | Compress-Archive -DestinationPath $env:ZIP_DST -CompressionLevel Optimal"],
-    { stdio: "inherit", env: { ...process.env, ZIP_SRC: webStage, ZIP_DST: webPath } }
-  );
-} else {
-  execFileSync("zip", ["-r", webPath, "."], { cwd: webStage, stdio: "inherit" });
+try {
+  if (process.platform === "win32") {
+    execFileSync(
+      "powershell",
+      ["-NoProfile", "-Command",
+        "Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem; " +
+        "$base = (Resolve-Path $env:ZIP_PARENT).Path.TrimEnd('\\') + '\\'; " +
+        "$fs = [IO.File]::Create($env:ZIP_DST); " +
+        "$zip = New-Object IO.Compression.ZipArchive($fs, [IO.Compression.ZipArchiveMode]::Create, $false, [Text.Encoding]::UTF8); " +
+        "try { foreach ($f in Get-ChildItem -LiteralPath $env:ZIP_PARENT -Recurse -File -Force) { " +
+        "  $rel = $f.FullName.Substring($base.Length).Replace('\\', '/'); " +
+        "  [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $f.FullName, $rel, [IO.Compression.CompressionLevel]::Optimal) | Out-Null " +
+        "} } finally { $zip.Dispose(); $fs.Dispose() }"],
+      { stdio: "inherit", env: { ...process.env, ZIP_PARENT: webStageParent, ZIP_DST: webPath } }
+    );
+  } else {
+    execFileSync("zip", ["-r", webPath, webFolderName], { cwd: webStageParent, stdio: "inherit" });
+  }
+} finally {
+  fs.rmSync(webStageParent, { recursive: true, force: true });
 }
 const webBuf = fs.readFileSync(webPath);
 const webSha = crypto.createHash("sha256").update(webBuf).digest("hex");

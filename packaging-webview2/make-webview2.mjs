@@ -12,6 +12,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 
@@ -139,21 +140,38 @@ const kb = n => Math.round(n / 1024) + " KB";
 const exeSize = fs.statSync(exePath).size;
 step("产物 " + exeName + " = " + kb(exeSize));
 
-// 5) 打包
+// 5) 打包（外层嵌套一层同名文件夹，避免解压散落）
 if (process.argv.includes("--dist")) {
-  const zipName = `幻歌鸟调色盘-${version}-win-x64-webview2.zip`;
+  const folderName = `幻歌鸟调色盘-Gengoetori-Palette-${version}-win-x64`;
+  const zipName = `${folderName}-webview2.zip`;
   const zipPath = path.join(here, zipName);
+  const zipStageParent = path.join(os.tmpdir(), `gengoetori-win-stage-${version}`);
+  const zipStageFolder = path.join(zipStageParent, folderName);
   fs.rmSync(zipPath, { force: true });
-  step("打包 " + zipName);
-  if (process.platform === "win32") {
-    execFileSync(
-      "powershell",
-      ["-NoProfile", "-Command",
-        "Get-ChildItem -LiteralPath $env:ZIP_SRC -Force | Compress-Archive -DestinationPath $env:ZIP_DST -CompressionLevel Optimal"],
-      { stdio: "inherit", env: { ...process.env, ZIP_SRC: out, ZIP_DST: zipPath } }
-    );
-  } else {
-    execFileSync("zip", ["-r", zipPath, "."], { cwd: out, stdio: "inherit" });
+  fs.rmSync(zipStageParent, { recursive: true, force: true });
+  fs.mkdirSync(zipStageParent, { recursive: true });
+  fs.cpSync(out, zipStageFolder, { recursive: true });
+  step("打包 " + zipName + "（嵌套目录 " + folderName + "/）");
+  try {
+    if (process.platform === "win32") {
+      execFileSync(
+        "powershell",
+        ["-NoProfile", "-Command",
+          "Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem; " +
+          "$base = (Resolve-Path $env:ZIP_PARENT).Path.TrimEnd('\\') + '\\'; " +
+          "$fs = [IO.File]::Create($env:ZIP_DST); " +
+          "$zip = New-Object IO.Compression.ZipArchive($fs, [IO.Compression.ZipArchiveMode]::Create, $false, [Text.Encoding]::UTF8); " +
+          "try { foreach ($f in Get-ChildItem -LiteralPath $env:ZIP_PARENT -Recurse -File -Force) { " +
+          "  $rel = $f.FullName.Substring($base.Length).Replace('\\', '/'); " +
+          "  [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $f.FullName, $rel, [IO.Compression.CompressionLevel]::Optimal) | Out-Null " +
+          "} } finally { $zip.Dispose(); $fs.Dispose() }"],
+        { stdio: "inherit", env: { ...process.env, ZIP_PARENT: zipStageParent, ZIP_DST: zipPath } }
+      );
+    } else {
+      execFileSync("zip", ["-r", zipPath, folderName], { cwd: zipStageParent, stdio: "inherit" });
+    }
+  } finally {
+    fs.rmSync(zipStageParent, { recursive: true, force: true });
   }
   step("zip = " + Math.round(fs.statSync(zipPath).size / 1048576 * 10) / 10 + " MB → " + zipPath);
 }
